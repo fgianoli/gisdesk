@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../context/AppSettingsContext';
-import { Globe } from 'lucide-react';
 import { LanguageSelector } from '../components/LanguageSelector';
 
 const Login: React.FC = () => {
@@ -67,9 +66,7 @@ const Login: React.FC = () => {
           {logoUrl ? (
             <img src={logoUrl} alt="logo" className="w-16 h-16 object-contain mx-auto mb-4 rounded-xl" />
           ) : (
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-600 shadow-lg mb-4">
-              <Globe className="w-7 h-7 text-white" />
-            </div>
+            <img src="/icon.svg" alt="" className="w-16 h-16 mx-auto mb-4 rounded-2xl shadow-lg" />
           )}
           <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>{settings.appName}</h1>
           <p className="text-sm mt-1 font-medium text-indigo-500">{t('auth.loginSubtitle')}</p>

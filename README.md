@@ -1,4 +1,9 @@
-# GISdesk
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-scuro.svg">
+    <img src="docs/logo.svg" alt="GISdesk" height="90">
+  </picture>
+</h1>
 
 **Helpdesk & Project Management** — sistema dockerizzato per la gestione di ticket, progetti e team, sviluppato da [studiogis.eu](https://studiogis.eu).
 

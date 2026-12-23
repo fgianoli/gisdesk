@@ -5,7 +5,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useAppSettings } from '../../context/AppSettingsContext';
 import {
   LayoutDashboard, Users, FolderKanban, Ticket, Wrench, LogOut,
-  BarChart3, LayoutTemplate, Globe, Settings, User, BookOpen,
+  BarChart3, LayoutTemplate, Settings, User, BookOpen,
   Shield, Zap, Menu, X, Moon, Sun,
 } from 'lucide-react';
 import NotificationBell from '../NotificationBell';
@@ -55,9 +55,7 @@ export default function Sidebar() {
           {logoUrl ? (
             <img src={logoUrl} alt="logo" className="w-8 h-8 object-contain rounded-lg flex-shrink-0" />
           ) : (
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shadow-sm flex-shrink-0">
-              <Globe className="w-4 h-4 text-white" />
-            </div>
+            <img src="/icon.svg" alt="" className="w-8 h-8 flex-shrink-0" />
           )}
           <span className="text-white font-semibold text-base tracking-tight truncate">
             {settings.appName}

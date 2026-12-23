@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Settings, Mail, Info, Save, Send, CheckCircle, AlertCircle, Upload, Trash2, Globe, GitBranch, Plus, X, Edit2, MessageSquare, Tag } from 'lucide-react';
+import { Settings, Mail, Info, Save, Send, CheckCircle, AlertCircle, Upload, Trash2, GitBranch, Plus, X, Edit2, MessageSquare, Tag } from 'lucide-react';
 import api from '../api/client';
 import { useAppSettings } from '../context/AppSettingsContext';
 import { CannedResponse, Tag as TagType } from '../types';
@@ -337,8 +337,8 @@ export default function AdminSettings() {
                   <img src={logoUrl} alt="logo attuale" className="w-full h-full object-contain p-1" />
                 ) : (
                   <div className="flex flex-col items-center gap-1">
-                    <Globe className="w-8 h-8 text-gray-300" />
-                    <span className="text-xs text-gray-400">Nessun logo</span>
+                    <img src="/icon.svg" alt="" className="w-10 h-10" />
+                    <span className="text-xs text-gray-400">Predefinito</span>
                   </div>
                 )}
               </div>
