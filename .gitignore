@@ -33,3 +33,7 @@ desktop.ini
 
 # ─── Docker overrides ────────────────────────
 docker-compose.override.yml
+
+# ─── Backup e chiavi SSH ─────────────────────
+backups/
+backup/ssh/

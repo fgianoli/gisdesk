@@ -26,8 +26,17 @@ router.post('/tickets/:ticketId/attachments', authMiddleware, requireTicketAcces
   try {
     if (!req.file) return res.status(400).json({ error: 'Nessun file caricato' });
 
+    // L'id può sceglierlo il browser, così il testo può già richiamare l'immagine che sta per caricare
+    const id = req.body.id;
+    if (id !== undefined && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+      fs.unlinkSync(req.file.path);
+      return res.status(400).json({ error: 'Identificativo non valido' });
+    }
+
     const attachment = await prisma.ticketAttachment.create({
       data: {
+        ...(id ? { id: id.toLowerCase() } : {}),
+        isInternal: req.user!.role === 'ADMIN' && req.body.isInternal === 'true',
         ticketId: req.params.ticketId,
         uploadedById: req.user!.userId,
         filename: req.file.filename,
@@ -41,7 +50,9 @@ router.post('/tickets/:ticketId/attachments', authMiddleware, requireTicketAcces
     res.status(201).json(attachment);
   } catch (err: any) {
     if (req.file) fs.unlinkSync(req.file.path);
-    res.status(500).json({ error: err.message || 'Errore server' });
+    if (err.code === 'P2002') return res.status(409).json({ error: 'Allegato già caricato' });
+    console.error('[ALLEGATI]', err);
+    res.status(500).json({ error: 'Errore server' });
   }
 });
 
@@ -53,7 +64,8 @@ router.get('/attachments/:id', authMiddleware, async (req, res) => {
       include: { ticket: { select: { projectId: true, creatorId: true, type: true } } },
     });
     if (!attachment) return res.status(404).json({ error: 'Allegato non trovato' });
-    if (!(await canAccessTicket(req.user!, attachment.ticket))) return res.status(403).json({ error: 'Accesso negato' });
+    const hidden = attachment.isInternal && !['ADMIN', 'PROJECT_ADMIN'].includes(req.user!.role);
+    if (hidden || !(await canAccessTicket(req.user!, attachment.ticket))) return res.status(403).json({ error: 'Accesso negato' });
 
     sendStoredFile(res, attachment);
   } catch {

@@ -1,69 +1,17 @@
 import { Router } from 'express';
 import { PrismaClient, TicketStatus } from '@prisma/client';
 import { authMiddleware, adminOnly, adminOrProjectAdmin } from '../middleware/auth';
-import { sendEmail, ticketCreatedEmail, ticketConfirmationEmail, ticketStatusChangedEmail, ticketUpdatedEmail, ticketCommentEmail } from '../services/email.service';
+import { onTicketCreated, onTicketUpdated } from '../services/ticket-events.service';
+import { addComment } from '../services/comment.service';
 import { calculateSlaDeadline, calculateSlaResponseDeadline, getSlaStatus } from '../services/sla.service';
 import { validate } from '../middleware/validate';
 import { createTicketSchema, createCommentSchema } from '../middleware/schemas';
-import { createNotification } from './notifications.routes';
 import { logAudit } from './audit.routes';
-import { pushEvent } from './sse.routes';
-import { ensureProjectAccess, ensureTicketAccess } from '../services/access.service';
+import { canAccessTicket, ensureProjectAccess, ensureTicketAccess } from '../services/access.service';
 import { sanitizeRichText } from '../services/sanitize.service';
 
 const router = Router();
 const prisma = new PrismaClient();
-
-// Helper: check if a user has a specific notification preference enabled (defaults to true if no record)
-async function userWantsEmail(userId: string, pref: 'emailOnTicketCreated' | 'emailOnStatusChange' | 'emailOnComment' | 'emailOnSlaWarning' | 'weeklyReport'): Promise<boolean> {
-  try {
-    const prefs = await (prisma as any).userNotificationPreference.findUnique({ where: { userId } });
-    if (!prefs) return true; // default: all enabled
-    return prefs[pref] !== false;
-  } catch {
-    return true;
-  }
-}
-
-// Search tickets
-router.get('/search', authMiddleware, async (req, res) => {
-  try {
-    const { q } = req.query;
-    if (!q || typeof q !== 'string') return res.json([]);
-
-    const where: any = {
-      OR: [
-        { title: { contains: q, mode: 'insensitive' } },
-        { description: { contains: q, mode: 'insensitive' } },
-      ],
-    };
-
-    if (!['ADMIN', 'PROJECT_ADMIN'].includes(req.user!.role)) {
-      where.project = { members: { some: { userId: req.user!.userId } } };
-      where.type = 'STANDARD';
-    } else if (req.user!.role === 'PROJECT_ADMIN') {
-      where.project = { members: { some: { userId: req.user!.userId } } };
-    }
-
-    const tickets = await prisma.ticket.findMany({
-      where,
-      include: {
-        project: { select: { id: true, name: true } },
-        creator: { select: { id: true, name: true, email: true } },
-        assignee: { select: { id: true, name: true, email: true } },
-        _count: { select: { comments: true } },
-        tags: { include: { tag: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
-
-    const ticketsWithSla = tickets.map((t) => ({ ...t, slaStatus: getSlaStatus(t.slaDeadline) }));
-    res.json(ticketsWithSla);
-  } catch {
-    res.status(500).json({ error: 'Errore server' });
-  }
-});
 
 // Export tickets as CSV
 router.get('/export', authMiddleware, async (req, res) => {
@@ -117,57 +65,57 @@ router.get('/export', authMiddleware, async (req, res) => {
   }
 });
 
-// List tickets (admin: all or by project, client: only from assigned projects)
+// Elenco ticket. Con ?page= restituisce una pagina { items, total, page, pageSize }, altrimenti l'elenco completo.
 router.get('/', authMiddleware, async (req, res) => {
   try {
-    const { projectId, status, priority, type, tagId } = req.query;
+    const { projectId, status, priority, type, tagId, q } = req.query;
     const where: any = {};
+    const isStaff = ['ADMIN', 'PROJECT_ADMIN'].includes(req.user!.role);
 
     if (projectId) where.projectId = projectId;
     if (status) where.status = status;
     if (priority) where.priority = priority;
     if (type) where.type = type;
     if (tagId) where.tags = { some: { tagId } };
-
-    // Clients only see STANDARD tickets from their projects
-    if (!['ADMIN', 'PROJECT_ADMIN'].includes(req.user!.role)) {
-      where.project = { members: { some: { userId: req.user!.userId } } };
-      where.type = 'STANDARD';
-    } else if (req.user!.role === 'PROJECT_ADMIN') {
-      where.project = { members: { some: { userId: req.user!.userId } } };
+    if (typeof q === 'string' && q.trim()) {
+      where.OR = [
+        { title: { contains: q.trim(), mode: 'insensitive' } },
+        { description: { contains: q.trim(), mode: 'insensitive' } },
+      ];
     }
+    if (req.user!.role !== 'ADMIN') where.project = { members: { some: { userId: req.user!.userId } } };
+    if (!isStaff) where.type = 'STANDARD';
 
-    const tickets = await prisma.ticket.findMany({
-      where,
-      include: {
-        project: { select: { id: true, name: true } },
-        creator: { select: { id: true, name: true, email: true } },
-        assignee: { select: { id: true, name: true, email: true } },
-        _count: { select: { comments: true } },
-        tags: { include: { tag: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const paged = req.query.page !== undefined;
+    const page = Math.max(1, parseInt(String(req.query.page), 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(String(req.query.pageSize), 10) || 25));
 
-    const isAdminOrPA = ['ADMIN', 'PROJECT_ADMIN'].includes(req.user!.role);
-    // Global read: a ticket is "unread" if NO admin has ever read it (any userId)
-    let readTicketIds = new Set<string>();
-    if (isAdminOrPA && tickets.length > 0) {
-      const reads = await prisma.ticketRead.findMany({
-        where: { ticketId: { in: tickets.map(t => t.id) } },
-        select: { ticketId: true },
-        distinct: ['ticketId'],
-      });
-      readTicketIds = new Set(reads.map(r => r.ticketId));
-    }
+    const [tickets, total] = await Promise.all([
+      prisma.ticket.findMany({
+        where,
+        include: {
+          project: { select: { id: true, name: true } },
+          creator: { select: { id: true, name: true, email: true } },
+          assignee: { select: { id: true, name: true, email: true } },
+          _count: { select: { comments: isStaff ? true : { where: { isInternal: false } } } },
+          tags: { include: { tag: true } },
+          // Letto da almeno un amministratore
+          reads: { select: { ticketId: true }, take: 1 },
+        },
+        // L'id rende l'ordine stabile tra una pagina e l'altra
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...(paged ? { skip: (page - 1) * pageSize, take: pageSize } : {}),
+      }),
+      paged ? prisma.ticket.count({ where }) : 0,
+    ]);
 
-    const ticketsWithSla = tickets.map((t) => ({
-      ...t,
-      slaStatus: getSlaStatus(t.slaDeadline),
-      isUnread: isAdminOrPA && !readTicketIds.has(t.id),
+    // La descrizione può essere lunga e gli elenchi non la mostrano
+    const items = tickets.map(({ description, reads, ...ticket }) => ({
+      ...ticket,
+      slaStatus: getSlaStatus(ticket.slaDeadline),
+      isUnread: isStaff && reads.length === 0,
     }));
-
-    res.json(ticketsWithSla);
+    res.json(paged ? { items, total, page, pageSize } : items);
   } catch {
     res.status(500).json({ error: 'Errore server' });
   }
@@ -194,6 +142,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
           orderBy: { createdAt: 'desc' },
         },
         attachments: {
+          where: isAdmin ? {} : { isInternal: false },
           include: { uploadedBy: { select: { id: true, name: true } } },
           orderBy: { createdAt: 'asc' },
         },
@@ -301,39 +250,7 @@ router.post('/', authMiddleware, validate(createTicketSchema), async (req, res) 
     // Audit log
     await logAudit(prisma, req.user!.userId, 'TICKET_CREATED', 'Ticket', ticket.id, JSON.stringify({ title: ticket.title, projectId: ticket.projectId }), req.ip || undefined);
 
-    // Send email notifications
-    const projectMembers = await prisma.projectUser.findMany({
-      where: { projectId },
-      include: { user: { select: { email: true, role: true } } },
-    });
-
-    const adminEmails = projectMembers
-      .filter((m) => m.role === 'MANAGER')
-      .map((m) => m.user.email);
-
-    // Notify admins/managers of new ticket
-    const { subject, html } = ticketCreatedEmail(ticket.title, ticket.project.name, ticket.id);
-    if (adminEmails.length > 0) await sendEmail(adminEmails, subject, html);
-
-    // For non-service tickets, also notify other project members
-    if (ticketType !== 'SERVICE') {
-      const clientEmails = projectMembers
-        .filter((m) => m.role === 'MEMBER' && !adminEmails.includes(m.user.email))
-        .map((m) => m.user.email);
-      if (clientEmails.length > 0) await sendEmail(clientEmails, subject, html);
-    }
-
-    // Confirmation email to the creator (unless they are an admin already notified above)
-    const creator = ticket.creator as { email: string; name: string; id?: string } | undefined;
-    if (creator?.email && !adminEmails.includes(creator.email)) {
-      const wants = await userWantsEmail(ticket.creatorId, 'emailOnTicketCreated');
-      if (wants) {
-        const { subject: cs, html: ch } = ticketConfirmationEmail(
-          ticket.title, ticket.project.name, ticket.id, ticket.priority,
-        );
-        await sendEmail(creator.email, cs, ch);
-      }
-    }
+    onTicketCreated(ticket, ticketPriority);
 
     res.status(201).json(ticket);
   } catch {
@@ -410,57 +327,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
       await logAudit(prisma, req.user!.userId, 'TICKET_UPDATED', 'Ticket', ticket.id, JSON.stringify(historyEntries), req.ip || undefined);
     }
 
-    const statusChange = historyEntries.find(e => e.field === 'status');
-
-    // Notify creator of status change (dedicated email, regardless of project membership)
-    if (statusChange) {
-      try {
-        const creator = await prisma.user.findUnique({ where: { id: ticket.creatorId } });
-        const wantsStatusEmail = await userWantsEmail(ticket.creatorId, 'emailOnStatusChange');
-        if (creator?.email && wantsStatusEmail) {
-          if (statusChange.newValue === 'RESOLVED' || statusChange.newValue === 'CLOSED') {
-            // Survey email on resolution/closure
-            const surveyUrl = `${process.env.FRONTEND_URL}/tickets/${ticket.id}?survey=1`;
-            await sendEmail(
-              creator.email,
-              `[${updated.project.name}] Ticket ${statusChange.newValue === 'RESOLVED' ? 'risolto' : 'chiuso'}: ${ticket.title}`,
-              `<div style="font-family:sans-serif;max-width:600px;margin:0 auto">
-                <h2 style="color:#16a34a">✅ Ticket ${statusChange.newValue === 'RESOLVED' ? 'risolto' : 'chiuso'}</h2>
-                <p>Il ticket <strong>"${ticket.title}"</strong> è stato ${statusChange.newValue === 'RESOLVED' ? 'risolto' : 'chiuso'}.</p>
-                <p>Ci farebbe molto piacere ricevere un tuo feedback sulla qualità del supporto ricevuto.</p>
-                <p><a href="${surveyUrl}" style="background:#16a34a;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;display:inline-block">Lascia una valutazione</a></p>
-              </div>`,
-            );
-          } else {
-            // Status change notification for all other transitions
-            const { subject, html } = ticketStatusChangedEmail(
-              ticket.title, updated.project.name, ticket.id,
-              statusChange.oldValue, statusChange.newValue,
-            );
-            await sendEmail(creator.email, subject, html);
-          }
-        }
-      } catch { /* ignore email errors */ }
-    }
-
-    // Notify internal team (project members) of any field change
-    if (historyEntries.length > 0) {
-      const projectMembers = await prisma.projectUser.findMany({
-        where: { projectId: ticket.projectId },
-        include: { user: { select: { email: true } } },
-      });
-      // Exclude creator to avoid double email on status changes
-      const creatorEmail = (await prisma.user.findUnique({ where: { id: ticket.creatorId }, select: { email: true } }))?.email;
-      const emails = projectMembers
-        .map((m) => m.user.email)
-        .filter((e) => e !== creatorEmail);
-      const mainChange = historyEntries[0];
-      const { subject, html } = ticketUpdatedEmail(
-        updated.title, updated.project.name, updated.id,
-        mainChange.field, mainChange.oldValue, mainChange.newValue,
-      );
-      if (emails.length > 0) await sendEmail(emails, subject, html);
-    }
+    onTicketUpdated(updated, historyEntries, req.user!.userId);
 
     res.json(updated);
   } catch {
@@ -471,78 +338,16 @@ router.put('/:id', authMiddleware, async (req, res) => {
 // Add comment
 router.post('/:id/comments', authMiddleware, validate(createCommentSchema), async (req, res) => {
   try {
-    const { isInternal } = req.body;
-    const content = sanitizeRichText(req.body.content);
-    if (!(await ensureTicketAccess(req, res, req.params.id))) return;
     const ticket = await prisma.ticket.findUnique({
       where: { id: req.params.id },
-      include: { project: { select: { name: true } } },
+      include: { project: { select: { id: true, name: true } } },
     });
     if (!ticket) return res.status(404).json({ error: 'Ticket non trovato' });
+    if (!(await canAccessTicket(req.user!, ticket))) return res.status(403).json({ error: 'Accesso negato' });
 
-    // Only admins/managers can set isInternal
-    const canBeInternal = req.user!.role === 'ADMIN';
-    const internal = canBeInternal ? (isInternal === true) : false;
-
-    const commenter = await prisma.user.findUnique({ where: { id: req.user!.userId } });
-    const comment = await prisma.ticketComment.create({
-      data: { ticketId: req.params.id, userId: req.user!.userId, content, isInternal: internal },
-      include: { user: { select: { id: true, name: true } } },
-    });
-
-    // Only notify for public comments
-    if (!internal) {
-      const participants = await prisma.ticketComment.findMany({
-        where: { ticketId: req.params.id, isInternal: false },
-        select: { user: { select: { id: true, email: true } } },
-        distinct: ['userId'],
-      });
-      // Filter by notification preference
-      const emailList: string[] = [];
-      for (const p of participants) {
-        if (p.user.email && await userWantsEmail(p.user.id, 'emailOnComment')) {
-          emailList.push(p.user.email);
-        }
-      }
-      if (ticket.creatorId) {
-        const creatorUser = await prisma.user.findUnique({ where: { id: ticket.creatorId }, select: { email: true } });
-        if (creatorUser?.email && !emailList.includes(creatorUser.email) && await userWantsEmail(ticket.creatorId, 'emailOnComment')) {
-          emailList.push(creatorUser.email);
-        }
-      }
-      const emails = [...new Set(emailList)];
-      const { subject, html } = ticketCommentEmail(ticket.title, ticket.project.name, ticket.id, commenter?.name || 'Unknown');
-      if (emails.length > 0) await sendEmail(emails, subject, html);
-    }
-
-    // Handle @mentions: find @name patterns and notify matching users
-    const mentionMatches = content.match(/@([\w\-\.]+)/g);
-    if (mentionMatches) {
-      const mentionedNames = mentionMatches.map((m: string) => m.slice(1));
-      for (const name of mentionedNames) {
-        const mentionedUser = await prisma.user.findFirst({
-          where: { name: { contains: name, mode: 'insensitive' } },
-        });
-        if (mentionedUser && mentionedUser.id !== req.user!.userId) {
-          await createNotification(
-            prisma,
-            mentionedUser.id,
-            'MENTION',
-            `${commenter?.name || 'Qualcuno'} ti ha menzionato in un commento`,
-            `Nel ticket: ${ticket.title}`,
-            `/tickets/${ticket.id}`,
-          );
-          // Send email for mention
-          if (mentionedUser.email) {
-            await sendEmail(
-              mentionedUser.email,
-              `Sei stato menzionato nel ticket: ${ticket.title}`,
-              `<p><strong>${commenter?.name || 'Qualcuno'}</strong> ti ha menzionato in un commento sul ticket <a href="${process.env.FRONTEND_URL}/tickets/${ticket.id}">${ticket.title}</a></p><p>${content}</p>`,
-            );
-          }
-        }
-      }
-    }
+    // Le note interne le scrive solo l'admin
+    const isInternal = req.user!.role === 'ADMIN' && req.body.isInternal === true;
+    const comment = await addComment(ticket, req.user!.userId, req.body.content, isInternal);
 
     // Audit log for comment
     await logAudit(prisma, req.user!.userId, 'COMMENT_ADDED', 'Ticket', req.params.id, `Comment on: ${ticket.title}`, req.ip || undefined);

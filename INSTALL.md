@@ -14,7 +14,7 @@ Questa guida copre l'installazione completa di GISdesk su un server Linux (Ubunt
 6. [Nginx + SSL con Let's Encrypt](#6-nginx--ssl-con-lets-encrypt)
 7. [Primo accesso e setup](#7-primo-accesso-e-setup)
 8. [Aggiornamenti](#8-aggiornamenti)
-9. [Backup del database](#9-backup-del-database)
+9. [Backup di database e allegati](#9-backup-di-database-e-allegati)
 10. [Risoluzione problemi](#10-risoluzione-problemi)
 
 ---
@@ -304,33 +304,47 @@ docker compose logs backend --tail=20
 
 ---
 
-## 9. Backup del database
+## 9. Backup di database e allegati
 
-### Backup manuale
-
-```bash
-# Crea backup
-docker compose exec postgres pg_dump -U gisdesk gisdesk > backup_$(date +%Y%m%d_%H%M).sql
-
-# Ripristina backup
-docker compose exec -T postgres psql -U gisdesk gisdesk < backup_20240101_1200.sql
-```
-
-### Backup automatico giornaliero (cron)
+Il servizio `backup` crea ogni notte alle 03:15 un archivio unico con database e allegati nella cartella `backups/`
+e tiene gli ultimi 14 giorni. Ora e durata si cambiano nel `.env` (`BACKUP_TIME`, `BACKUP_KEEP_DAYS`).
 
 ```bash
-sudo nano /etc/cron.d/gisdesk-backup
+docker compose exec backup backup.sh            # backup adesso
+cat backups/ultimo-backup-riuscito.txt          # data dell'ultimo riuscito
+docker compose logs backup --tail=20
 ```
 
-```cron
-0 3 * * * root cd /opt/gisdesk && docker compose exec -T postgres pg_dump -U gisdesk gisdesk > /opt/backups/gisdesk_$(date +\%Y\%m\%d).sql && find /opt/backups -name "gisdesk_*.sql" -mtime +30 -delete
-```
+### Copia su un altro server (SFTP, es. Hetzner Storage Box)
+
+Un backup che sta sullo stesso server non protegge da un guasto del server.
 
 ```bash
-sudo mkdir -p /opt/backups
+mkdir -p backup/ssh
+ssh-keygen -t ed25519 -N "" -f backup/ssh/id_ed25519
+ssh-keyscan -p 23 UTENTE.your-storagebox.de > backup/ssh/known_hosts
+cat backup/ssh/id_ed25519.pub                   # da aggiungere alle chiavi autorizzate della Storage Box
 ```
 
-Questo crea un backup ogni notte alle 3:00 e cancella quelli più vecchi di 30 giorni.
+Nel `.env`:
+
+```
+BACKUP_SFTP_HOST=UTENTE.your-storagebox.de
+BACKUP_SFTP_PORT=23
+BACKUP_SFTP_USER=UTENTE
+```
+
+Poi `docker compose up -d backup` e un backup di prova: nel log deve comparire "copiato su".
+
+### Ripristino
+
+Sostituisce il database attuale. Conviene fermare il backend e fare prima un backup.
+
+```bash
+docker compose stop backend
+docker compose exec backup restore.sh gisdesk-AAAAMMGG-HHMMSS.tar.gz --conferma
+docker compose start backend
+```
 
 ---
 

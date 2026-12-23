@@ -158,10 +158,10 @@ const Dashboard: React.FC = () => {
     if (!createForm.description || createForm.description.length < 10) { setCreateError('La descrizione deve avere almeno 10 caratteri'); return; }
     setCreateSubmitting(true);
     try {
-      const { html, files } = extractInlineImages(createForm.description);
+      const { html, images } = extractInlineImages(createForm.description);
       const res = await api.post('/tickets', { ...createForm, description: html });
       const ticketId = res.data.id;
-      reportUploadFailures(await uploadTicketFiles(ticketId, [...files, ...pendingFiles]));
+      reportUploadFailures(await uploadTicketFiles(ticketId, { images, files: pendingFiles }));
       setShowCreateModal(false);
       setCreateForm({ projectId: '', title: '', description: '', priority: 'MEDIUM', type: 'STANDARD' });
       setPendingFiles([]);
@@ -260,7 +260,7 @@ const Dashboard: React.FC = () => {
       </div>
 
       {/* Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {statCards.map((card) => (
           <button
             key={card.label}

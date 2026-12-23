@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, signSession } from '../middleware/auth';
 import { v4 as uuidv4 } from 'uuid';
 
 const router = Router();
@@ -88,11 +88,15 @@ router.put('/me/password', authMiddleware, async (req, res) => {
     if (!user) return res.status(404).json({ error: 'Utente non trovato' });
 
     const valid = await bcrypt.compare(currentPassword, user.password);
-    if (!valid) return res.status(401).json({ error: 'Password attuale non corretta' });
+    if (!valid) return res.status(400).json({ error: 'Password attuale non corretta' });
 
     const hashed = await bcrypt.hash(newPassword, 10);
-    await prisma.user.update({ where: { id: req.user!.userId }, data: { password: hashed } });
-    res.json({ success: true });
+    const updated = await prisma.user.update({
+      where: { id: req.user!.userId },
+      data: { password: hashed, tokenVersion: { increment: 1 } },
+    });
+    // Le altre sessioni si chiudono, questa continua con un token nuovo
+    res.json({ success: true, token: signSession(updated) });
   } catch {
     res.status(500).json({ error: 'Errore server' });
   }

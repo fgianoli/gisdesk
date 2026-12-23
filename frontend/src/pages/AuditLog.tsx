@@ -42,7 +42,7 @@ export default function AuditLogPage() {
       {loading ? (
         <div className="text-center py-12 text-gray-400">Caricamento...</div>
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-xl shadow overflow-hidden">
+        <div className="bg-white dark:bg-gray-800 rounded-xl shadow overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 dark:bg-gray-700">
               <tr>

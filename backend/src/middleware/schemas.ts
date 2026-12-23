@@ -6,6 +6,15 @@ export const loginSchema = z.object({
   code: z.string().trim().max(10).optional(),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email('Email non valida'),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(20).max(200),
+  password: z.string().min(8, 'Password: minimo 8 caratteri').max(200),
+});
+
 export const createUserSchema = z.object({
   email: z.string().email('Email non valida'),
   name: z.string().min(2, 'Nome troppo corto').max(100),

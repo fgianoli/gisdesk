@@ -57,8 +57,8 @@ export default function WebhooksPage() {
     try {
       await api.post(`/webhooks/${id}/test`);
       alert('Webhook di test inviato!');
-    } catch {
-      alert("Errore nell'invio del test");
+    } catch (err: any) {
+      alert(err.response?.data?.error || "Errore nell'invio del test");
     }
   };
 
@@ -101,7 +101,7 @@ export default function WebhooksPage() {
                     {hook.active ? 'Attivo' : 'Disattivato'}
                   </span>
                 </div>
-                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 font-mono">{hook.url}</p>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 font-mono break-all">{hook.url}</p>
                 <div className="flex flex-wrap gap-1 mt-2">
                   {hook.events.split(',').map(ev => (
                     <span key={ev} className="text-xs px-2 py-0.5 bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300 rounded">

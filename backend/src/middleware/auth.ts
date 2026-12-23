@@ -10,6 +10,9 @@ export interface AuthPayload {
   role: string;
 }
 
+export const signSession = (user: { id: string; role: string; tokenVersion: number }) =>
+  jwt.sign({ userId: user.id, role: user.role, v: user.tokenVersion }, env.JWT_SECRET, { expiresIn: '7d' });
+
 declare global {
   namespace Express {
     interface Request {
@@ -20,17 +23,20 @@ declare global {
 
 /**
  * Verifica il token e rilegge l'utente dal database, così disattivazioni e cambi di ruolo
- * valgono subito e non alla scadenza del token. Restituisce null se la sessione non è valida.
+ * valgono subito e non alla scadenza del token. Un cambio di password chiude le altre sessioni. Restituisce null se la sessione non è valida.
  */
 export async function verifySession(token: string): Promise<AuthPayload | null> {
   let userId: string;
+  let version: number;
   try {
-    userId = (jwt.verify(token, env.JWT_SECRET) as AuthPayload).userId;
+    const payload = jwt.verify(token, env.JWT_SECRET) as AuthPayload & { v?: number };
+    userId = payload.userId;
+    version = payload.v ?? 0;
   } catch {
     return null;
   }
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, active: true } });
-  return user?.active ? { userId, role: user.role } : null;
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, active: true, tokenVersion: true } });
+  return user?.active && user.tokenVersion === version ? { userId, role: user.role } : null;
 }
 
 export async function authMiddleware(req: Request, res: Response, next: NextFunction) {

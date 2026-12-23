@@ -43,46 +43,91 @@ const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html
 export const hasInlineImages = (html: string) =>
   Array.from(parse(html).querySelectorAll('img')).some(isInlineImage);
 
-/**
- * Gli screenshot incollati nell'editor sono base64 dentro il testo e superano i limiti di lunghezza.
- * Li trasforma in file da caricare come allegati, lasciando nel testo un richiamo al nome.
- */
-export function extractInlineImages(html: string): { html: string; files: File[] } {
-  const doc = parse(html);
-  const images = Array.from(doc.querySelectorAll('img')).filter(isInlineImage);
-  if (images.length === 0) return { html, files: [] };
+export interface InlineImage {
+  /** Scelto qui, così il testo può richiamare l'immagine prima che sia caricata */
+  id: string;
+  file: File;
+}
 
+/** crypto.randomUUID esiste solo su https o localhost. */
+const newId = () =>
+  crypto.randomUUID?.() ??
+  '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
+    (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16));
+
+/**
+ * Le immagini inserite nell'editor sono base64 dentro il testo e superano i limiti di lunghezza.
+ * Le trasforma in allegati, lasciando nel testo un richiamo che RichTextDisplay mostra al suo posto.
+ */
+export function extractInlineImages(html: string): { html: string; images: InlineImage[] } {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-  const files = images.flatMap((img, i) => {
-    const match = /^data:(image\/([\w.+-]+));base64,(.+)$/is.exec(img.getAttribute('src')!);
-    if (!match) return [];
+  const images: InlineImage[] = [];
+  for (const img of Array.from(doc.querySelectorAll('img'))) {
+    const match = /^data:(image\/([\w.+-]+));base64,(.+)$/is.exec(img.getAttribute('src') || '');
+    if (!match) continue;
     const [, type, subtype, data] = match;
-    const name = `screenshot-${stamp}-${i + 1}.${subtype === 'jpeg' ? 'jpg' : subtype}`;
+    const id = newId();
+    const name = `immagine-${stamp}-${images.length + 1}.${subtype === 'jpeg' ? 'jpg' : subtype}`;
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-    const note = doc.createElement('em');
-    note.textContent = `[Immagine allegata: ${name}]`;
-    // L'editor può mettere l'immagine fuori dai paragrafi
-    if (img.parentElement === doc.body) {
-      const p = doc.createElement('p');
-      p.appendChild(note);
-      img.replaceWith(p);
-    } else {
-      img.replaceWith(note);
-    }
-    return [new File([bytes], name, { type })];
+    images.push({ id, file: new File([bytes], name, { type }) });
+
+    const ref = doc.createElement('img');
+    ref.setAttribute('data-attachment-id', id);
+    ref.setAttribute('alt', name);
+    img.replaceWith(ref);
+  }
+  return { html: images.length ? doc.body.innerHTML : html, images };
+}
+
+const MAX_IMAGE_SIDE = 2560;
+
+/** Legge un'immagine per l'editor, riducendo le foto molto grandi (tipiche del telefono). */
+export async function readImageForEditor(file: File): Promise<string> {
+  let blob: Blob = file;
+  if (file.size > 1.5 * 1024 * 1024 && file.type !== 'image/gif') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const reduced = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (reduced && reduced.size < file.size) blob = reduced;
+    } catch { /* si usa l'originale */ }
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
   });
-  return { html: doc.body.innerHTML, files };
+}
+
+interface UploadOptions {
+  images?: InlineImage[];
+  files?: File[];
+  /** Visibile solo agli amministratori */
+  isInternal?: boolean;
 }
 
 /** Carica i file uno alla volta e restituisce l'elenco di quelli non riusciti, con il motivo. */
-export async function uploadTicketFiles(ticketId: string, files: File[]): Promise<string[]> {
+export async function uploadTicketFiles(ticketId: string, { images = [], files = [], isInternal }: UploadOptions): Promise<string[]> {
   const failures: string[] = [];
-  for (const file of files) {
+  const queue: { id?: string; file: File }[] = [...images, ...files.map((file) => ({ file }))];
+  for (const { id, file } of queue) {
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
       failures.push(`${file.name}: file troppo grande (massimo ${MAX_UPLOAD_MB} MB)`);
       continue;
     }
     const formData = new FormData();
+    if (id) formData.append('id', id);
+    if (isInternal) formData.append('isInternal', 'true');
     formData.append('file', file);
     try {
       await api.post(`/tickets/${ticketId}/attachments`, formData, {

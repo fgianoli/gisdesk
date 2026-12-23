@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -56,6 +54,31 @@ services:
     ports:
       - "127.0.0.1:1025:1025"   # SMTP (usato dal backend)
       - "127.0.0.1:8025:8025"   # Web UI  →  http://localhost:8025
+
+  backup:
+    build: ./backup
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-Europe/Rome}
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-ticketing}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?impostare POSTGRES_PASSWORD nel file .env}
+      PGDATABASE: ${POSTGRES_DB:-ticketing}
+      BACKUP_TIME: ${BACKUP_TIME:-03:15}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_REMOTE_KEEP_DAYS: ${BACKUP_REMOTE_KEEP_DAYS:-60}
+      BACKUP_SFTP_HOST: ${BACKUP_SFTP_HOST:-}
+      BACKUP_SFTP_PORT: ${BACKUP_SFTP_PORT:-22}
+      BACKUP_SFTP_USER: ${BACKUP_SFTP_USER:-}
+      BACKUP_SFTP_PATH: ${BACKUP_SFTP_PATH:-gisdesk}
+    volumes:
+      - uploads:/uploads
+      - ${BACKUP_DIR:-./backups}:/backups
+      - ${BACKUP_SSH_DIR:-./backup/ssh}:/ssh:ro
 
 volumes:
   pgdata:

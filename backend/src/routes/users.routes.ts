@@ -61,7 +61,10 @@ router.put('/:id', authMiddleware, adminOnly, async (req, res) => {
     if (name !== undefined) data.name = name;
     if (role !== undefined) data.role = role;
     if (active !== undefined) data.active = active;
-    if (password) data.password = await bcrypt.hash(password, 10);
+    if (password) {
+      data.password = await bcrypt.hash(password, 10);
+      data.tokenVersion = { increment: 1 };
+    }
 
     const user = await prisma.user.update({
       where: { id: req.params.id },

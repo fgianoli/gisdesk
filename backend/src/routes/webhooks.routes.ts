@@ -1,50 +1,10 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
-import crypto from 'crypto';
-import https from 'https';
-import http from 'http';
+import { deliverWebhook } from '../services/webhook.service';
 
 const router = Router();
 const prisma = new PrismaClient();
-
-export async function fireWebhooks(
-  prismaClient: PrismaClient,
-  event: string,
-  projectId: string | null,
-  payload: object,
-) {
-  try {
-    const where: any = { active: true, events: { contains: event } };
-    if (projectId) {
-      where.OR = [{ projectId }, { projectId: null }];
-    }
-    const hooks = await prismaClient.webhook.findMany({ where });
-
-    for (const hook of hooks) {
-      const body = JSON.stringify({ event, timestamp: new Date().toISOString(), data: payload });
-      const url = new URL(hook.url);
-      const options = {
-        hostname: url.hostname,
-        port: url.port || (url.protocol === 'https:' ? 443 : 80),
-        path: url.pathname + url.search,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(body),
-          'X-GISdesk-Event': event,
-          ...(hook.secret ? {
-            'X-GISdesk-Signature': 'sha256=' + crypto.createHmac('sha256', hook.secret).update(body).digest('hex'),
-          } : {}),
-        },
-      };
-      const req = (url.protocol === 'https:' ? https : http).request(options);
-      req.on('error', () => {});
-      req.write(body);
-      req.end();
-    }
-  } catch {}
-}
 
 router.get('/', authMiddleware, adminOnly, async (req, res) => {
   try {
@@ -61,6 +21,7 @@ router.get('/', authMiddleware, adminOnly, async (req, res) => {
 router.post('/', authMiddleware, adminOnly, async (req, res) => {
   try {
     const { projectId, name, url, events, secret } = req.body;
+    if (!/^https?:\/\//i.test(String(url))) return res.status(400).json({ error: 'URL non valido' });
     if (!name || !url || !events) return res.status(400).json({ error: 'name, url, events obbligatori' });
     const hook = await prisma.webhook.create({
       data: { projectId: projectId || null, name, url, events: Array.isArray(events) ? events.join(',') : events, secret: secret || null },
@@ -104,10 +65,11 @@ router.post('/:id/test', authMiddleware, adminOnly, async (req, res) => {
   try {
     const hook = await prisma.webhook.findUnique({ where: { id: req.params.id } });
     if (!hook) return res.status(404).json({ error: 'Webhook non trovato' });
-    await fireWebhooks(prisma, 'test', null, { message: 'GISdesk webhook test' });
-    res.json({ success: true });
-  } catch {
-    res.status(500).json({ error: 'Errore server' });
+    const status = await deliverWebhook(hook, 'test', { message: 'GISdesk webhook test' });
+    if (status >= 300) return res.status(502).json({ error: `Il server del webhook ha risposto ${status}` });
+    res.json({ success: true, status });
+  } catch (err: any) {
+    res.status(502).json({ error: `Webhook non raggiungibile: ${err.cause?.code || err.message}` });
   }
 });
 

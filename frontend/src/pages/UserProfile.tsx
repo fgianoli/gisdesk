@@ -123,8 +123,9 @@ export default function UserProfile() {
     }
     setPasswordSaving(true);
     try {
-      await api.put('/profile/me/password', { currentPassword, newPassword });
-      setPasswordMsg({ type: 'success', text: 'Password aggiornata con successo.' });
+      const res = await api.put('/profile/me/password', { currentPassword, newPassword });
+      localStorage.setItem('token', res.data.token);
+      setPasswordMsg({ type: 'success', text: 'Password aggiornata. Le altre sessioni aperte sono state chiuse.' });
       setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
     } catch (err: any) {
       setPasswordMsg({ type: 'error', text: err.response?.data?.error || 'Errore durante il cambio password.' });
@@ -193,12 +194,12 @@ export default function UserProfile() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-gray-200 mb-6">
+      <div className="flex gap-1 border-b border-gray-200 mb-6 overflow-x-auto">
         {tabs.map((tab) => (
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key)}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+            className={`flex flex-shrink-0 items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
               activeTab === tab.key
                 ? 'border-emerald-600 text-emerald-700'
                 : 'border-transparent text-gray-500 hover:text-gray-700'

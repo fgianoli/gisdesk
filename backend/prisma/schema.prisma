@@ -64,6 +64,7 @@ model User {
   company   String?
   avatar    String?
   language  String  @default("it")
+  tokenVersion Int   @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -84,6 +85,7 @@ model User {
   assignmentRules    AssignmentRule[] @relation("AssignmentRuleAssignee")
   ticketReads        TicketRead[]
   notificationPrefs  UserNotificationPreference?
+  passwordResets     PasswordResetToken[]
 }
 
 model Project {
@@ -190,6 +192,9 @@ model Ticket {
   tags        TicketTag[]
   reads       TicketRead[]
   todos       Todo[]
+
+  @@index([projectId, createdAt])
+  @@index([status, createdAt])
 }
 
 model TicketSatisfaction {
@@ -298,6 +303,7 @@ model TicketAttachment {
   originalName String
   mimetype     String
   size         Int
+  isInternal   Boolean  @default(false)
   createdAt    DateTime @default(now())
 
   ticket     Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
@@ -492,4 +498,24 @@ model UserNotificationPreference {
   emailOnSlaWarning      Boolean @default(true)
   weeklyReport           Boolean @default(true)
   user                   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PasswordResetToken {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model InboundEmail {
+  id        String   @id @default(uuid())
+  messageId String   @unique
+  sender    String
+  subject   String
+  ticketId  String?
+  status    String
+  detail    String?
+  createdAt DateTime @default(now())
 }

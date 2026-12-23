@@ -1,5 +1,5 @@
 import React, { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { useAppSettings } from '../context/AppSettingsContext';
@@ -162,6 +162,10 @@ const Login: React.FC = () => {
             {isLoading ? t('auth.loggingIn') : `${t('auth.loginButton')} →`}
           </button>
         </form>
+
+        <Link to="/forgot-password" className="block mt-4 text-center text-sm text-indigo-500 hover:text-indigo-400">
+          {t('auth.forgotLink')}
+        </Link>
 
         <p className="mt-8 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
           {t('common.poweredBy')}{' '}

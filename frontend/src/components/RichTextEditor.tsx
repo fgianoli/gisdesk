@@ -9,12 +9,14 @@ import Placeholder from '@tiptap/extension-placeholder';
 import TextAlign from '@tiptap/extension-text-align';
 import Color from '@tiptap/extension-color';
 import { TextStyle } from '@tiptap/extension-text-style';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   Bold, Italic, Underline as UnderlineIcon, Strikethrough,
   Heading1, Heading2, Heading3, List, ListOrdered, Code,
   Link as LinkIcon, Image as ImageIcon, AlignLeft, AlignCenter, AlignRight,
 } from 'lucide-react';
+
+import { readImageForEditor } from '../utils/attachments';
 
 interface RichTextEditorProps {
   value: string;
@@ -39,16 +41,13 @@ const ImagePasteExtension = Extension.create({
             const file = imageItem.getAsFile();
             if (!file) return false;
 
-            const reader = new FileReader();
-            reader.onload = () => {
-              const base64 = reader.result as string;
-              const { schema } = view.state;
-              if (!schema.nodes.image) return;
-              const node = schema.nodes.image.create({ src: base64 });
-              const tr = view.state.tr.replaceSelectionWith(node);
-              view.dispatch(tr);
-            };
-            reader.readAsDataURL(file);
+            readImageForEditor(file)
+              .then((src) => {
+                const { schema } = view.state;
+                if (!schema.nodes.image) return;
+                view.dispatch(view.state.tr.replaceSelectionWith(schema.nodes.image.create({ src })));
+              })
+              .catch(() => alert("Impossibile leggere l'immagine"));
             return true;
           },
         },
@@ -94,6 +93,18 @@ export default function RichTextEditor({ value, onChange, placeholder, readOnly 
       return;
     }
     editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+  };
+
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const insertImages = async (files: FileList | null) => {
+    for (const file of Array.from(files || [])) {
+      try {
+        editor?.chain().focus().setImage({ src: await readImageForEditor(file) }).run();
+      } catch {
+        alert(`Impossibile leggere "${file.name}"`);
+      }
+    }
+    if (imageInputRef.current) imageInputRef.current.value = '';
   };
 
   if (!editor) return null;
@@ -143,15 +154,21 @@ export default function RichTextEditor({ value, onChange, placeholder, readOnly 
           </button>
           <button
             type="button"
-            onClick={() => {
-              const url = window.prompt('URL immagine:');
-              if (url) editor.chain().focus().setImage({ src: url }).run();
-            }}
+            onClick={() => imageInputRef.current?.click()}
             className={btnClass(false)}
-            title="Inserisci immagine da URL"
+            title="Inserisci foto o immagine"
           >
             <ImageIcon className="w-4 h-4" />
           </button>
+          {/* Con questi tipi espliciti l'iPhone converte da sé le foto HEIC in JPEG */}
+          <input
+            ref={imageInputRef}
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            className="hidden"
+            onChange={(e) => insertImages(e.target.files)}
+          />
           <div className="w-px h-5 bg-gray-200 mx-0.5" />
           <button type="button" onClick={() => editor.chain().focus().setTextAlign('left').run()} className={btnClass(editor.isActive({ textAlign: 'left' }))} title="Allinea sinistra">
             <AlignLeft className="w-4 h-4" />
@@ -170,7 +187,7 @@ export default function RichTextEditor({ value, onChange, placeholder, readOnly 
       />
       {!readOnly && (
         <div className="px-3 py-1.5 bg-gray-50 border-t text-xs text-gray-400">
-          💡 Puoi incollare screenshot direttamente con Ctrl+V
+          💡 Incolla uno screenshot con Ctrl+V o usa il pulsante immagine per una foto
         </div>
       )}
     </div>

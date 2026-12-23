@@ -1,5 +1,6 @@
-import { PrismaClient } from '@prisma/client';
-import { sendEmail, slaWarningEmail, slaExpiredEmail, weeklyReportEmail } from './email.service';
+import { PrismaClient, TicketStatus } from '@prisma/client';
+import { sendEmail, weeklyReportEmail } from './email.service';
+import { onSlaDeadline } from './ticket-events.service';
 
 const prisma = new PrismaClient();
 
@@ -67,153 +68,36 @@ export function getSlaStatus(slaDeadline: Date | null): 'green' | 'yellow' | 're
   return 'green';
 }
 
-export async function checkSlaWarnings() {
-  const fourHoursFromNow = new Date();
-  fourHoursFromNow.setHours(fourHoursFromNow.getHours() + 4);
+const SLA_WARNING_HOURS = 2;
 
-  const tickets = await prisma.ticket.findMany({
-    where: {
-      status: { in: ['OPEN', 'IN_PROGRESS', 'WAITING'] },
-      slaDeadline: { lte: fourHoursFromNow, gt: new Date() },
-    },
-    include: {
-      project: { include: { members: { include: { user: true }, where: { role: 'MANAGER' } } } },
-    },
+/** Un solo avviso prima della scadenza e uno dopo: le date di notifica impediscono i doppioni. */
+export async function checkSla(now = new Date()) {
+  const open = { status: { notIn: ['RESOLVED', 'CLOSED'] as TicketStatus[] } };
+  const include = { project: { select: { id: true, name: true } } };
+  const warningLimit = new Date(now.getTime() + SLA_WARNING_HOURS * 60 * 60 * 1000);
+
+  const expiring = await prisma.ticket.findMany({
+    where: { ...open, slaDeadline: { lte: warningLimit, gt: now }, slaWarningNotifiedAt: null },
+    include,
+  });
+  const expired = await prisma.ticket.findMany({
+    where: { ...open, slaDeadline: { lte: now }, slaExpiredNotifiedAt: null },
+    include,
   });
 
-  for (const ticket of tickets) {
-    const adminEmails = ticket.project.members.map((m) => m.user.email);
-    if (adminEmails.length > 0) {
-      const { subject, html } = slaWarningEmail(ticket.title, ticket.project.name, ticket.id);
-      await sendEmail(adminEmails, subject, html);
+  for (const [tickets, field] of [[expiring, 'slaWarningNotifiedAt'], [expired, 'slaExpiredNotifiedAt']] as const) {
+    for (const ticket of tickets) {
+      await prisma.ticket.update({ where: { id: ticket.id }, data: { [field]: now } });
+      await onSlaDeadline(ticket as typeof ticket & { slaDeadline: Date }, field === 'slaExpiredNotifiedAt');
     }
   }
 }
-
-// Run SLA check every 30 minutes
-setInterval(checkSlaWarnings, 30 * 60 * 1000);
-
-// SLA escalation: every 15 minutes
-// Warning: slaDeadline within next 1 hour AND not yet notified AND status not RESOLVED/CLOSED
-// Expired: slaDeadline has passed AND not yet notified AND status not RESOLVED/CLOSED
-export async function checkSlaEscalation() {
-  const now = new Date();
-  const oneHourFromNow = new Date(now.getTime() + 60 * 60 * 1000);
-
-  // Warning: expiring within 1 hour, not yet warned
-  const warningTickets = await prisma.ticket.findMany({
-    where: {
-      status: { notIn: ['RESOLVED', 'CLOSED'] },
-      slaDeadline: { lte: oneHourFromNow, gt: now },
-      slaWarningNotifiedAt: null,
-    },
-    include: {
-      assignee: true,
-      project: {
-        include: {
-          members: { include: { user: true }, where: { role: 'MANAGER' } },
-        },
-      },
-    },
-  });
-
-  for (const ticket of warningTickets) {
-    const recipients: string[] = [];
-    if (ticket.assignee?.email) recipients.push(ticket.assignee.email);
-    ticket.project.members.forEach((m) => {
-      if (m.user.email && !recipients.includes(m.user.email)) recipients.push(m.user.email);
-    });
-
-    if (recipients.length > 0 && ticket.slaDeadline) {
-      const { subject, html } = slaWarningEmail(ticket.title, ticket.project.name, ticket.id, ticket.slaDeadline);
-      await sendEmail(recipients, subject, html);
-    }
-
-    await prisma.ticket.update({
-      where: { id: ticket.id },
-      data: { slaWarningNotifiedAt: now },
-    });
-  }
-
-  // Expired: slaDeadline passed, not yet notified as expired
-  const expiredTickets = await prisma.ticket.findMany({
-    where: {
-      status: { notIn: ['RESOLVED', 'CLOSED'] },
-      slaDeadline: { lt: now },
-      slaExpiredNotifiedAt: null,
-    },
-    include: {
-      assignee: true,
-      project: {
-        include: {
-          members: { include: { user: true }, where: { role: 'MANAGER' } },
-        },
-      },
-    },
-  });
-
-  for (const ticket of expiredTickets) {
-    const recipients: string[] = [];
-    if (ticket.assignee?.email) recipients.push(ticket.assignee.email);
-    ticket.project.members.forEach((m) => {
-      if (m.user.email && !recipients.includes(m.user.email)) recipients.push(m.user.email);
-    });
-
-    if (recipients.length > 0 && ticket.slaDeadline) {
-      const { subject, html } = slaExpiredEmail(ticket.title, ticket.id, ticket.slaDeadline);
-      await sendEmail(recipients, subject, html);
-    }
-
-    await prisma.ticket.update({
-      where: { id: ticket.id },
-      data: { slaExpiredNotifiedAt: now },
-    });
-  }
-}
-
-// Every 15 minutes
-setInterval(checkSlaEscalation, 15 * 60 * 1000);
-
-// SLA escalation: every hour, notify manager of tickets expiring within 2 hours via in-app notification
-export async function slaEscalation() {
-  const twoHoursFromNow = new Date();
-  twoHoursFromNow.setHours(twoHoursFromNow.getHours() + 2);
-
-  const tickets = await prisma.ticket.findMany({
-    where: {
-      status: { in: ['OPEN', 'IN_PROGRESS', 'WAITING'] },
-      slaDeadline: { lte: twoHoursFromNow, gt: new Date() },
-    },
-    include: {
-      project: { include: { members: { include: { user: true }, where: { role: 'MANAGER' } } } },
-    },
-  });
-
-  for (const ticket of tickets) {
-    const managers = ticket.project.members.map((m) => m.user);
-    for (const manager of managers) {
-      try {
-        await prisma.notification.create({
-          data: {
-            userId: manager.id,
-            type: 'SLA_ESCALATION',
-            title: `SLA in scadenza: ${ticket.title}`,
-            body: `Il ticket "${ticket.title}" scade entro 2 ore. Intervieni al più presto.`,
-            linkUrl: `/tickets/${ticket.id}`,
-          },
-        });
-        const { subject, html } = slaWarningEmail(ticket.title, ticket.project.name, ticket.id);
-        await sendEmail(manager.email, subject, html);
-      } catch {}
-    }
-  }
-}
-
-setInterval(slaEscalation, 60 * 60 * 1000);
 
 // Weekly report: every Monday at 8:00 AM
 export async function sendWeeklyReport() {
-  const admins = await prisma.user.findMany({ where: { role: 'ADMIN', active: true } });
+  const admins = await prisma.user.findMany({
+    where: { role: 'ADMIN', active: true, NOT: { notificationPrefs: { weeklyReport: false } } },
+  });
 
   const now = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -227,8 +111,7 @@ export async function sendWeeklyReport() {
 
   for (const admin of admins) {
     try {
-      const { subject, html } = weeklyReportEmail(admin.name, { totalTickets, openTickets, resolvedTickets, slaBreaches });
-      await sendEmail(admin.email, subject, html);
+      await sendEmail(admin.email, await weeklyReportEmail(admin.name, { totalTickets, openTickets, resolvedTickets, slaBreaches }));
     } catch {}
   }
 }
@@ -248,4 +131,9 @@ function scheduleWeeklyReport() {
   }, msUntilNext);
 }
 
-scheduleWeeklyReport();
+export function startSlaJobs() {
+  const run = () => checkSla().catch((err) => console.error('[SLA]', err));
+  run();
+  setInterval(run, 5 * 60 * 1000);
+  scheduleWeeklyReport();
+}

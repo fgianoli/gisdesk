@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import RichTextEditor from '../components/RichTextEditor';
+import ProjectCustomFields from '../components/ProjectCustomFields';
 import AttachmentPreview from '../components/AttachmentPreview';
 import { extractInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -31,6 +32,7 @@ import {
   Paperclip,
   ExternalLink,
   MessageSquare,
+  SlidersHorizontal,
   Pin,
   PinOff,
 } from 'lucide-react';
@@ -103,12 +105,14 @@ type TabId =
   | 'faq'
   | 'documents'
   | 'ai'
-  | 'board';
+  | 'board'
+  | 'fields';
 
 interface TabDef {
   id: TabId;
   label: string;
   icon: React.ReactNode;
+  adminOnly?: boolean;
 }
 
 const TABS: TabDef[] = [
@@ -120,6 +124,7 @@ const TABS: TabDef[] = [
   { id: 'documents', label: 'Documenti', icon: <FileText size={16} /> },
   { id: 'ai', label: 'AI Assistant', icon: <Bot size={16} /> },
   { id: 'board', label: 'Bacheca', icon: <MessageSquare size={16} /> },
+  { id: 'fields', label: 'Campi', icon: <SlidersHorizontal size={16} />, adminOnly: true },
 ];
 
 // ─── Main component ───────────────────────────────────────
@@ -186,7 +191,7 @@ export default function ProjectDetail() {
       {/* Tabs */}
       <div className="border-b mb-6 overflow-x-auto">
         <nav className="flex gap-1 -mb-px">
-          {TABS.map((tab) => (
+          {TABS.filter((tab) => !tab.adminOnly || isAdmin).map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
@@ -229,6 +234,7 @@ export default function ProjectDetail() {
       )}
       {activeTab === 'ai' && <AiTab projectId={projectId!} />}
       {activeTab === 'board' && <BoardTab projectId={projectId!} />}
+      {activeTab === 'fields' && isAdmin && <ProjectCustomFields projectId={projectId!} />}
     </div>
   );
 }
@@ -344,7 +350,7 @@ function OverviewTab({
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Project info */}
       <div className="lg:col-span-2 bg-white rounded-lg shadow p-6">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
           <h2 className="text-lg font-semibold">Informazioni Progetto</h2>
           {isAdmin && !editing && (
             <div className="flex items-center gap-2">
@@ -662,7 +668,7 @@ function TicketsTab({
     if (!form.description || form.description.length < 10) { setCreateError('La descrizione deve avere almeno 10 caratteri'); return; }
     setSubmitting(true);
     try {
-      const { html, files } = extractInlineImages(form.description);
+      const { html, images } = extractInlineImages(form.description);
       const res = await api.post('/tickets', {
         projectId,
         title: form.title,
@@ -671,7 +677,7 @@ function TicketsTab({
         assigneeId: form.assigneeId || undefined,
       });
       const ticketId = res.data.id;
-      reportUploadFailures(await uploadTicketFiles(ticketId, [...files, ...pendingFiles]));
+      reportUploadFailures(await uploadTicketFiles(ticketId, { images, files: pendingFiles }));
       setShowModal(false);
       setCreateError(null);
       setForm({ title: '', description: '', priority: 'MEDIUM', assigneeId: '' });
@@ -711,7 +717,7 @@ function TicketsTab({
           Nessun ticket per questo progetto.
         </p>
       ) : (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
+        <div className="bg-white rounded-lg shadow overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
               <tr>
@@ -1097,7 +1103,7 @@ function TimelineTab({
         </h2>
         {isAdmin && (
           <button onClick={() => openCreate()}
-            className="flex items-center gap-1 px-3 py-2 bg-emerald-600 text-white rounded text-sm hover:bg-emerald-700">
+            className="flex items-center gap-1 px-3 py-2 bg-emerald-600 text-white rounded text-sm hover:bg-emerald-700 whitespace-nowrap">
             <Plus size={14} /> Aggiungi Task
           </button>
         )}

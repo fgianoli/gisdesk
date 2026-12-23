@@ -163,7 +163,7 @@ export default function TemplatesPage() {
           <p className="text-sm">Usa il pulsante "Carica template predefiniti" per aggiungere template di base.</p>
         </div>
       ) : (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
+        <div className="bg-white rounded-lg shadow overflow-x-auto">
           <table className="w-full">
             <thead className="bg-gray-50 border-b">
               <tr>

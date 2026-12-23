@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { fireWebhooks } from '../services/webhook.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -29,6 +30,15 @@ router.post('/tickets', authMiddleware, adminOnly, async (req, res) => {
     } else if (action === 'delete') {
       const r = await prisma.ticket.deleteMany({ where: { id: { in: ids } } });
       updated = r.count;
+    }
+
+    // Le azioni di massa non mandano email, per non sommergere i clienti, ma i sistemi collegati vanno avvisati
+    if (action !== 'delete' && updated > 0) {
+      const tickets = await prisma.ticket.findMany({ where: { id: { in: ids } }, include: { project: { select: { id: true, name: true } } } });
+      for (const { description, ...ticket } of tickets) {
+        void fireWebhooks('ticket.updated', ticket.projectId, ticket);
+        if (action === 'close') void fireWebhooks('ticket.closed', ticket.projectId, ticket);
+      }
     }
 
     res.json({ updated });

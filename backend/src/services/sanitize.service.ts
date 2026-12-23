@@ -9,7 +9,8 @@ export function sanitizeRichText(html: string): string {
     ],
     allowedAttributes: {
       a: ['href', 'target', 'rel'],
-      img: ['src', 'alt', 'title'],
+      // data-attachment-id: screenshot salvato tra gli allegati e mostrato nel testo
+      img: ['src', 'alt', 'title', 'data-attachment-id'],
       ol: ['start'],
       code: ['class'],
       '*': ['style'],

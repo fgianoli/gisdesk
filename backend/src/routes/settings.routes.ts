@@ -1,27 +1,16 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
-import nodemailer from 'nodemailer';
 import { authMiddleware, adminOnly } from '../middleware/auth';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
+import { DEFAULT_SETTINGS, SECRET_KEYS, SettingKey, getInboundConfig, getMailConfig, getSettings } from '../services/settings.service';
+import { deliverEmail, getLastMailFailure } from '../services/email.service';
+import { testInbound } from '../services/inbound.service';
 
 const router = Router();
 const prisma = new PrismaClient();
-
-const SETTING_KEYS = ['smtpHost', 'smtpPort', 'smtpUser', 'smtpPass', 'smtpFrom', 'appName', 'frontendUrl', 'appLogo'];
-
-const DEFAULTS: Record<string, string> = {
-  smtpHost: '',
-  smtpPort: '587',
-  smtpUser: '',
-  smtpPass: '',
-  smtpFrom: 'noreply@gisdesk.local',
-  appName: 'GISdesk',
-  frontendUrl: 'http://localhost:3000',
-  appLogo: '',
-};
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR || '/app/uploads';
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -50,11 +39,11 @@ router.get('/public', async (_req, res) => {
     const rows = await prisma.systemSetting.findMany({
       where: { key: { in: ['appName', 'appLogo'] } },
     });
-    const result: Record<string, string> = { appName: DEFAULTS.appName, appLogo: '' };
+    const result: Record<string, string> = { appName: DEFAULT_SETTINGS.appName, appLogo: '' };
     for (const row of rows) result[row.key] = row.value;
     res.json(result);
   } catch {
-    res.json({ appName: DEFAULTS.appName, appLogo: '' });
+    res.json({ appName: DEFAULT_SETTINGS.appName, appLogo: '' });
   }
 });
 
@@ -102,80 +91,76 @@ router.delete('/logo', authMiddleware, adminOnly, async (_req, res) => {
   }
 });
 
-// GET / - all settings (admin only)
+// GET / - impostazioni (admin). Le password non escono mai dal server: si dice solo se sono impostate.
 router.get('/', authMiddleware, adminOnly, async (_req, res) => {
   try {
-    const rows = await prisma.systemSetting.findMany();
-    const result: Record<string, string> = { ...DEFAULTS };
-    for (const row of rows) {
-      result[row.key] = row.value;
-    }
-    res.json(result);
+    const settings: Record<string, string> = await getSettings();
+    const secretsSet = Object.fromEntries(SECRET_KEYS.map((key) => [key, !!settings[key]]));
+    for (const key of SECRET_KEYS) settings[key] = '';
+    const mail = await getMailConfig();
+    res.json({ ...settings, secretsSet, mailSource: mail.host ? mail.source : null, mailHost: mail.host, mailFailure: getLastMailFailure() });
   } catch {
     res.status(500).json({ error: 'Errore server' });
   }
 });
 
-// PUT / - upsert settings (admin only)
+// PUT / - salva (admin). Una password vuota lascia quella già salvata.
 router.put('/', authMiddleware, adminOnly, async (req, res) => {
   try {
-    const body = req.body as Record<string, string>;
-    const ops = [];
-    for (const key of SETTING_KEYS) {
-      if (body[key] !== undefined) {
-        ops.push(
-          prisma.systemSetting.upsert({
-            where: { key },
-            update: { value: String(body[key]) },
-            create: { key, value: String(body[key]) },
-          })
-        );
-      }
+    const keys = (Object.keys(DEFAULT_SETTINGS) as SettingKey[]).filter((key) => key !== 'appLogo');
+    for (const key of keys) {
+      const value = req.body[key];
+      if (value === undefined || (SECRET_KEYS.includes(key) && value === '')) continue;
+      await prisma.systemSetting.upsert({
+        where: { key },
+        update: { value: String(value).trim() },
+        create: { key, value: String(value).trim() },
+      });
     }
-    await Promise.all(ops);
+    // Senza host o utente la password salvata non serve più
+    const settings = await getSettings();
+    if (!settings.smtpHost) await prisma.systemSetting.deleteMany({ where: { key: 'smtpPass' } });
+    if (!settings.imapUser) await prisma.systemSetting.deleteMany({ where: { key: 'imapPass' } });
     res.json({ success: true });
   } catch {
     res.status(500).json({ error: 'Errore server' });
   }
 });
 
-// POST /test-email - send test email to admin (admin only)
+// POST /test-email - email di prova all'admin che la chiede, con la stessa configurazione delle email vere
 router.post('/test-email', authMiddleware, adminOnly, async (req, res) => {
   try {
-    const rows = await prisma.systemSetting.findMany();
-    const settings: Record<string, string> = { ...DEFAULTS };
-    for (const row of rows) {
-      settings[row.key] = row.value;
-    }
-
-    if (!settings.smtpHost) {
-      return res.status(400).json({ error: 'SMTP Host non configurato' });
-    }
-
-    const admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
-    if (!admin) {
-      return res.status(404).json({ error: 'Nessun admin trovato' });
-    }
-
-    const transporter = nodemailer.createTransport({
-      host: settings.smtpHost,
-      port: parseInt(settings.smtpPort || '587', 10),
-      secure: parseInt(settings.smtpPort || '587', 10) === 465,
-      auth: settings.smtpUser
-        ? { user: settings.smtpUser, pass: settings.smtpPass }
-        : undefined,
+    const admin = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.userId } });
+    const { source, host } = await getMailConfig();
+    if (!host) return res.status(400).json({ error: 'Nessun server SMTP configurato' });
+    await deliverEmail(admin.email, {
+      subject: 'GISdesk - Email di prova',
+      html: '<h2>Email di prova</h2><p>La configurazione SMTP funziona.</p>',
     });
-
-    await transporter.sendMail({
-      from: settings.smtpFrom,
-      to: admin.email,
-      subject: `[${settings.appName}] Email di test`,
-      html: `<h2>Email di test</h2><p>La configurazione SMTP di <strong>${settings.appName}</strong> funziona correttamente.</p>`,
-    });
-
-    res.json({ success: true, message: `Email di test inviata a ${admin.email}` });
+    res.json({ success: true, message: `Email di prova inviata a ${admin.email} tramite ${host} (configurazione: ${source})` });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Errore invio email' });
+    res.status(502).json({ error: err.message || 'Errore invio email' });
+  }
+});
+
+// POST /test-imap - prova l'accesso alla casella delle risposte
+router.post('/test-imap', authMiddleware, adminOnly, async (_req, res) => {
+  try {
+    const config = await getInboundConfig();
+    if (!config) return res.status(400).json({ error: 'Attiva la funzione, completa i campi e salva prima di provare' });
+    const unseen = await testInbound(config);
+    res.json({ success: true, message: `Accesso riuscito, ${unseen} email non lette` });
+  } catch (err: any) {
+    res.status(502).json({ error: err.responseText || err.message || 'Accesso non riuscito' });
+  }
+});
+
+// GET /inbound - ultime risposte ricevute via email
+router.get('/inbound', authMiddleware, adminOnly, async (_req, res) => {
+  try {
+    res.json(await prisma.inboundEmail.findMany({ orderBy: { createdAt: 'desc' }, take: 20 }));
+  } catch {
+    res.status(500).json({ error: 'Errore server' });
   }
 });
 

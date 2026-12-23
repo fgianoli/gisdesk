@@ -10,7 +10,8 @@ import {
 import RichTextEditor from '../components/RichTextEditor';
 import RichTextDisplay from '../components/RichTextDisplay';
 import AttachmentPreview from '../components/AttachmentPreview';
-import { extractInlineImages, hasInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
+import TicketCustomFields from '../components/TicketCustomFields';
+import { extractInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
 
 const priorityColors: Record<string, string> = {
   LOW: 'bg-green-100 text-green-800',
@@ -193,6 +194,7 @@ export default function TicketDetail() {
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [comment, setComment] = useState('');
   const [isInternal, setIsInternal] = useState(false);
+  const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
@@ -345,19 +347,24 @@ export default function TicketDetail() {
 
   const handleComment = async () => {
     if (!comment.trim()) return;
-    if (isInternal && hasInlineImages(comment)) {
-      alert('Nelle note interne non si possono incollare immagini: verrebbero salvate tra gli allegati, visibili anche al cliente.');
-      return;
-    }
+    setSending(true);
     try {
-      const { html, files } = extractInlineImages(comment);
+      const { html, images } = extractInlineImages(comment);
+      // Prima le immagini: se una non passa, il commento resta nell'editor e non si perde nulla
+      const failures = await uploadTicketFiles(id!, { images, isInternal });
+      if (failures.length > 0) {
+        reportUploadFailures(failures);
+        return;
+      }
       await api.post(`/tickets/${id}/comments`, { content: html, isInternal });
-      reportUploadFailures(await uploadTicketFiles(id!, files));
       setComment('');
       setIsInternal(false);
       fetchTicket();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      const data = err.response?.data;
+      alert(data?.details?.[0]?.message || data?.error || "Commento non inviato, riprova");
+    } finally {
+      setSending(false);
     }
   };
 
@@ -366,7 +373,7 @@ export default function TicketDetail() {
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
-      reportUploadFailures(await uploadTicketFiles(id!, Array.from(files)));
+      reportUploadFailures(await uploadTicketFiles(id!, { files: Array.from(files) }));
       fetchTicket();
     } finally {
       setUploading(false);
@@ -519,8 +526,8 @@ export default function TicketDetail() {
 
       {/* Header */}
       <div className="bg-white rounded-lg shadow p-6 mb-4">
-        <div className="flex items-start justify-between mb-4">
-          <div className="flex-1">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-start justify-between gap-3 mb-4">
+          <div className="flex-1 min-w-0">
             <h1 className="text-2xl font-bold text-gray-900 mb-2">{ticket.title}</h1>
             <div className="flex items-center gap-2 flex-wrap">
               <span className={`px-2 py-1 rounded text-xs font-medium ${statusColors[ticket.status]}`}>
@@ -595,7 +602,7 @@ export default function TicketDetail() {
               )}
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap justify-end">
+          <div className="flex items-center gap-2 flex-wrap sm:justify-end">
             {(isAdmin || ticket.creatorId === currentUser?.id) && !editing && (
               <button onClick={() => setEditing(true)} className="flex items-center gap-1 px-3 py-1.5 text-sm bg-gray-100 rounded hover:bg-gray-200">
                 <Edit2 className="w-4 h-4" /> Modifica
@@ -632,7 +639,7 @@ export default function TicketDetail() {
         {/* Edit form */}
         {editing && (
           <div className="bg-gray-50 rounded p-4 mb-4 space-y-3">
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Stato</label>
                 <select value={editData.status} onChange={(e) => setEditData({ ...editData, status: e.target.value })}
@@ -670,7 +677,7 @@ export default function TicketDetail() {
         )}
 
         {/* Info */}
-        <div className="grid grid-cols-2 gap-4 text-sm text-gray-600 mb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4 text-sm text-gray-600 mb-4">
           <div><strong>Progetto:</strong> <Link to={`/projects/${ticket.project?.id}`} className="text-blue-600 hover:underline">{ticket.project?.name}</Link></div>
           <div><strong>Creato da:</strong> {ticket.creator?.name}</div>
           <div><strong>Assegnato a:</strong> {ticket.assignee?.name || 'Nessuno'}</div>
@@ -936,6 +943,12 @@ export default function TicketDetail() {
         </div>
       )}
 
+      <TicketCustomFields
+        ticketId={ticket.id}
+        projectId={ticket.projectId}
+        canEdit={isAdminOrProjectAdmin || ticket.creatorId === currentUser?.id}
+      />
+
       {/* Attachments */}
       <div className="bg-white rounded-lg shadow p-6 mb-4">
         <div className="flex items-center justify-between mb-4">
@@ -972,7 +985,7 @@ export default function TicketDetail() {
                 <AttachmentPreview url={`/attachments/${att.id}`} name={att.originalName} mimetype={att.mimetype} />
                 <div className="p-2 border-t bg-white">
                   <p className="text-xs text-gray-700 truncate" title={att.originalName}>{att.originalName}</p>
-                  <p className="text-xs text-gray-400">{formatSize(att.size)}</p>
+                  <p className="text-xs text-gray-400">{formatSize(att.size)}{att.isInternal && ' · 🔒 interno'}</p>
                 </div>
                 {(isAdmin || att.uploadedById === currentUser?.id) && (
                   <button
@@ -1235,10 +1248,10 @@ export default function TicketDetail() {
             </div>
             <button
               onClick={handleComment}
-              disabled={!comment || comment === '<p></p>'}
+              disabled={sending || !comment || comment === '<p></p>'}
               className="flex items-center gap-1 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 text-sm"
             >
-              <Send className="w-4 h-4" /> Invia
+              <Send className="w-4 h-4" /> {sending ? 'Invio...' : 'Invia'}
             </button>
           </div>
         </div>

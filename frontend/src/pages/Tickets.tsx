@@ -1,17 +1,14 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { Ticket, Project, User, TicketTemplate, SavedFilter, Tag } from '../types';
-import { Plus, Filter, Clock, AlertTriangle, X, List, LayoutGrid, Download, Save, Bookmark, Trash2, Search } from 'lucide-react';
+import { Plus, Filter, Clock, AlertTriangle, X, List, LayoutGrid, Download, Save, Bookmark, Upload, Search } from 'lucide-react';
 import RichTextEditor from '../components/RichTextEditor';
 import { extractInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
-import {
-  DndContext, DragEndEvent, DragOverlay, DragStartEvent,
-  PointerSensor, useSensor, useSensors, closestCorners,
-} from '@dnd-kit/core';
-import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
+import KanbanBoard from '../components/KanbanBoard';
+import CsvImportModal from '../components/CsvImportModal';
+import Pagination from '../components/Pagination';
 
 const priorityColors: Record<string, string> = {
   LOW: 'bg-green-100 text-green-800',
@@ -29,60 +26,13 @@ const statusColors: Record<string, string> = {
   CLOSED: 'bg-gray-100 text-gray-800',
 };
 
-const statusLabels: Record<string, string> = {
-  OPEN: 'Aperto',
-  IN_PROGRESS: 'In Corso',
-  WAITING: 'In Attesa',
-  RESOLVED: 'Risolto',
-  CLOSED: 'Chiuso',
-};
-
 const slaIcons: Record<string, string> = {
   green: 'text-green-500',
   yellow: 'text-yellow-500',
   red: 'text-red-500',
 };
 
-const KANBAN_COLUMNS: Ticket['status'][] = ['OPEN', 'IN_PROGRESS', 'WAITING', 'RESOLVED', 'CLOSED'];
-
-const kanbanColumnColors: Record<string, string> = {
-  OPEN: 'border-blue-300 bg-blue-50',
-  IN_PROGRESS: 'border-indigo-300 bg-indigo-50',
-  WAITING: 'border-yellow-300 bg-yellow-50',
-  RESOLVED: 'border-green-300 bg-green-50',
-  CLOSED: 'border-gray-300 bg-gray-50',
-};
-
-// Draggable Kanban Card
-function KanbanCard({ ticket, navigate }: { ticket: Ticket; navigate: (path: string) => void }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: ticket.id });
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-  };
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      onClick={() => navigate(`/tickets/${ticket.id}`)}
-      className="bg-white rounded-lg p-3 shadow-sm border border-gray-100 cursor-pointer hover:shadow-md transition-shadow"
-    >
-      <p className="text-sm font-medium text-gray-900 mb-2 leading-tight">{ticket.title}</p>
-      <p className="text-xs text-gray-500 mb-2">{ticket.project?.name}</p>
-      <div className="flex items-center justify-between">
-        <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${priorityColors[ticket.priority]}`}>
-          {ticket.priority === 'FEATURE_REQUEST' ? 'Feature' : ticket.priority}
-        </span>
-        {ticket.assignee && (
-          <span className="text-xs text-gray-500 truncate max-w-20">{ticket.assignee.name}</span>
-        )}
-      </div>
-    </div>
-  );
-}
+const PAGE_SIZE = 25;
 
 export default function TicketsPage() {
   const { isAdmin } = useAuth();
@@ -100,7 +50,10 @@ export default function TicketsPage() {
   const [availableTags, setAvailableTags] = useState<Tag[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ projectId: '', title: '', description: '', priority: 'MEDIUM', assigneeId: '', type: 'STANDARD' });
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [projectMembers, setProjectMembers] = useState<User[]>([]);
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   // Bulk operations
@@ -113,11 +66,11 @@ export default function TicketsPage() {
   const [filterName, setFilterName] = useState('');
   // Search
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<Ticket[] | null>(null);
-  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Kanban drag
-  const [activeTicket, setActiveTicket] = useState<Ticket | null>(null);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [showImport, setShowImport] = useState(false);
+  const [kanbanVersion, setKanbanVersion] = useState(0);
 
   const fetchProjectMembers = async (projectId: string) => {
     if (!projectId) { setProjectMembers([]); return; }
@@ -129,38 +82,57 @@ export default function TicketsPage() {
     }
   };
 
+  /** Filtri e ricerca attivi, senza quelli vuoti */
+  const activeParams = Object.fromEntries(
+    Object.entries({ ...filters, q: search }).filter(([, value]) => value),
+  ) as Record<string, string>;
+
+  const requestRef = useRef(0);
   const fetchTickets = async () => {
+    // Se arrivano risposte in ordine sparso vale solo l'ultima richiesta
+    const request = ++requestRef.current;
     try {
-      const params = new URLSearchParams();
-      if (filters.projectId) params.set('projectId', filters.projectId);
-      if (filters.status) params.set('status', filters.status);
-      if (filters.priority) params.set('priority', filters.priority);
-      if (filters.tagId) params.set('tagId', filters.tagId);
-      const res = await api.get(`/tickets?${params}`);
-      setTickets(res.data);
-    } catch (err) {
-      console.error(err);
+      const res = await api.get('/tickets', { params: { ...activeParams, page, pageSize: PAGE_SIZE } });
+      if (request !== requestRef.current) return;
+      // L'ultima pagina può svuotarsi dopo un'eliminazione
+      const lastPage = Math.max(1, Math.ceil(res.data.total / PAGE_SIZE));
+      if (page > lastPage) { setPage(lastPage); return; }
+      setTickets(res.data.items);
+      setTotal(res.data.total);
+      setSelectedIds(new Set());
+      setLoadError('');
+    } catch (err: any) {
+      if (request === requestRef.current) setLoadError(err.response?.data?.error || 'Impossibile caricare i ticket, riprova');
     } finally {
-      setLoading(false);
+      if (request === requestRef.current) setLoading(false);
     }
   };
 
-  const handleSearch = useCallback((q: string) => {
-    setSearchQuery(q);
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-    if (!q.trim()) {
-      setSearchResults(null);
-      return;
-    }
-    searchTimerRef.current = setTimeout(async () => {
-      try {
-        const res = await api.get(`/tickets/search?q=${encodeURIComponent(q)}`);
-        setSearchResults(res.data);
-      } catch {
-        setSearchResults([]);
-      }
+  const refresh = () => {
+    fetchTickets();
+    setKanbanVersion((v) => v + 1);
+  };
+
+  const changeFilters = (next: typeof filters) => {
+    setFilters(next);
+    setPage(1);
+  };
+
+  const goToPage = (next: number) => {
+    setPage(next);
+    window.scrollTo({ top: 0 });
+  };
+
+  // La ricerca parte quando si smette di scrivere
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch((prev) => {
+        if (prev !== searchQuery.trim()) setPage(1);
+        return searchQuery.trim();
+      });
     }, 300);
-  }, []);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     api.get('/projects').then((res) => setProjects(res.data));
@@ -169,7 +141,7 @@ export default function TicketsPage() {
     api.get('/tags').then((res) => setAvailableTags(res.data)).catch(() => {});
   }, []);
 
-  useEffect(() => { fetchTickets(); }, [filters]);
+  useEffect(() => { if (viewMode === 'list') fetchTickets(); }, [filters, search, page, viewMode]);
 
   const applyTemplate = (templateId: string) => {
     const t = templates.find((tmpl) => tmpl.id === templateId);
@@ -188,13 +160,15 @@ export default function TicketsPage() {
     if (!form.projectId) { alert('Seleziona un progetto'); return; }
     if (!form.title || form.title.length < 3) { alert('Il titolo deve avere almeno 3 caratteri'); return; }
     if (!form.description || form.description.length < 10) { alert('La descrizione deve avere almeno 10 caratteri'); return; }
+    setCreating(true);
     try {
-      const { html, files } = extractInlineImages(form.description);
+      const { html, images } = extractInlineImages(form.description);
       const res = await api.post('/tickets', { ...form, description: html, assigneeId: form.assigneeId || undefined });
-      reportUploadFailures(await uploadTicketFiles(res.data.id, files));
+      reportUploadFailures(await uploadTicketFiles(res.data.id, { images, files: pendingFiles }));
       setShowCreate(false);
       setForm({ projectId: '', title: '', description: '', priority: 'MEDIUM', assigneeId: '', type: 'STANDARD' });
-      fetchTickets();
+      setPendingFiles([]);
+      refresh();
     } catch (err: any) {
       const data = err.response?.data;
       if (data?.details?.length) {
@@ -202,6 +176,8 @@ export default function TicketsPage() {
       } else {
         alert(data?.error || 'Errore durante la creazione del ticket');
       }
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -245,7 +221,7 @@ export default function TicketsPage() {
   const applyFilterPreset = (sf: SavedFilter) => {
     try {
       const parsed = typeof sf.filters === 'string' ? JSON.parse(sf.filters) : sf.filters;
-      setFilters({ projectId: parsed.projectId || '', status: parsed.status || '', priority: parsed.priority || '', tagId: parsed.tagId || '' });
+      changeFilters({ projectId: parsed.projectId || '', status: parsed.status || '', priority: parsed.priority || '', tagId: parsed.tagId || '' });
     } catch {}
   };
 
@@ -278,98 +254,14 @@ export default function TicketsPage() {
     }
   };
 
-  const handleDragStart = (event: DragStartEvent) => {
-    const dragged = tickets.find(t => t.id === event.active.id);
-    setActiveTicket(dragged || null);
-  };
-
-  const handleDragEnd = async (event: DragEndEvent) => {
-    const { active, over } = event;
-    setActiveTicket(null);
-    if (!over) return;
-    const overId = over.id as string;
-    // Check if dropped on a column id
-    if (KANBAN_COLUMNS.includes(overId as Ticket['status'])) {
-      const ticket = tickets.find(t => t.id === active.id);
-      if (ticket && ticket.status !== overId) {
-        setTickets(prev => prev.map(t => t.id === active.id ? { ...t, status: overId as Ticket['status'] } : t));
-        try {
-          await api.put(`/tickets/${active.id}`, { status: overId });
-        } catch {
-          fetchTickets();
-        }
-      }
-    }
-  };
-
-  // Kanban view
-  const renderKanban = () => (
-    <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-      <div className="flex gap-4 overflow-x-auto pb-4">
-        {KANBAN_COLUMNS.map((col) => {
-          const colTickets = tickets.filter((t) => t.status === col);
-          return (
-            <div
-              key={col}
-              id={col}
-              className={`flex-shrink-0 w-64 rounded-lg border-2 ${kanbanColumnColors[col]} flex flex-col`}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const ticketId = e.dataTransfer.getData('ticketId');
-                if (ticketId) {
-                  const ticket = tickets.find(t => t.id === ticketId);
-                  if (ticket && ticket.status !== col) {
-                    setTickets(prev => prev.map(t => t.id === ticketId ? { ...t, status: col } : t));
-                    api.put(`/tickets/${ticketId}`, { status: col }).catch(() => fetchTickets());
-                  }
-                }
-              }}
-            >
-              <div
-                className="px-3 py-2 border-b border-current border-opacity-20"
-                data-droppable-id={col}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-sm text-gray-700">{statusLabels[col]}</span>
-                  <span className={`text-xs px-1.5 py-0.5 rounded-full ${statusColors[col]}`}>{colTickets.length}</span>
-                </div>
-              </div>
-              <SortableContext items={colTickets.map(t => t.id)} strategy={verticalListSortingStrategy}>
-                <div className="flex-1 p-2 space-y-2 overflow-y-auto max-h-[70vh]">
-                  {colTickets.map((t) => (
-                    <div
-                      key={t.id}
-                      draggable
-                      onDragStart={(e) => { e.dataTransfer.setData('ticketId', t.id); }}
-                    >
-                      <KanbanCard ticket={t} navigate={navigate} />
-                    </div>
-                  ))}
-                  {colTickets.length === 0 && (
-                    <p className="text-xs text-gray-400 text-center py-4">Vuoto</p>
-                  )}
-                </div>
-              </SortableContext>
-            </div>
-          );
-        })}
-      </div>
-      <DragOverlay>
-        {activeTicket && (
-          <div className="bg-white rounded-lg p-3 shadow-lg border border-blue-200 w-60 opacity-90">
-            <p className="text-sm font-medium text-gray-900">{activeTicket.title}</p>
-          </div>
-        )}
-      </DragOverlay>
-    </DndContext>
-  );
+  // Nel kanban lo stato è dato dalle colonne
+  const { status: _status, ...kanbanParams } = activeParams;
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Ticket</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* View toggle */}
           <div className="flex items-center border rounded-lg overflow-hidden">
             <button
@@ -395,10 +287,19 @@ export default function TicketsPage() {
           >
             <Download className="w-4 h-4" /> CSV
           </button>
+          {isAdmin && (
+            <button
+              onClick={() => setShowImport(true)}
+              className="flex items-center gap-2 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm"
+              title="Importa ticket da un file CSV"
+            >
+              <Upload className="w-4 h-4" /> <span className="hidden sm:inline">Importa</span>
+            </button>
+          )}
 
           <button
             onClick={() => setShowCreate(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm whitespace-nowrap"
           >
             <Plus className="w-4 h-4" /> Nuovo Ticket
           </button>
@@ -412,30 +313,30 @@ export default function TicketsPage() {
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => handleSearch(e.target.value)}
+            onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cerca ticket per titolo o descrizione..."
             className="w-full pl-9 pr-4 py-2 border rounded-lg text-sm focus:outline-none focus:border-blue-500"
           />
           {searchQuery && (
-            <button onClick={() => handleSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+            <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
               <X className="w-4 h-4" />
             </button>
           )}
         </div>
-        {searchResults !== null && (
-          <div className="mt-1 text-xs text-gray-500">{searchResults.length} risultati trovati</div>
+        {search && viewMode === 'list' && !loading && (
+          <div className="mt-1 text-xs text-gray-500">{total} risultati trovati</div>
         )}
       </div>
 
       {/* Filters */}
       <div className="bg-white rounded-lg shadow p-4 mb-2 flex items-center gap-4 flex-wrap">
         <Filter className="w-4 h-4 text-gray-400" />
-        <select value={filters.projectId} onChange={(e) => setFilters({ ...filters, projectId: e.target.value })}
+        <select value={filters.projectId} onChange={(e) => changeFilters({ ...filters, projectId: e.target.value })}
           className="border rounded px-2 py-1.5 text-sm">
           <option value="">Tutti i progetti</option>
           {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
-        <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+        <select value={filters.status} onChange={(e) => changeFilters({ ...filters, status: e.target.value })}
           className="border rounded px-2 py-1.5 text-sm">
           <option value="">Tutti gli stati</option>
           <option value="OPEN">Aperto</option>
@@ -444,7 +345,7 @@ export default function TicketsPage() {
           <option value="RESOLVED">Risolto</option>
           <option value="CLOSED">Chiuso</option>
         </select>
-        <select value={filters.priority} onChange={(e) => setFilters({ ...filters, priority: e.target.value })}
+        <select value={filters.priority} onChange={(e) => changeFilters({ ...filters, priority: e.target.value })}
           className="border rounded px-2 py-1.5 text-sm">
           <option value="">Tutte le priorità</option>
           <option value="LOW">Bassa</option>
@@ -454,7 +355,7 @@ export default function TicketsPage() {
           <option value="FEATURE_REQUEST">Feature Request</option>
         </select>
         {availableTags.length > 0 && (
-          <select value={filters.tagId} onChange={(e) => setFilters({ ...filters, tagId: e.target.value })}
+          <select value={filters.tagId} onChange={(e) => changeFilters({ ...filters, tagId: e.target.value })}
             className="border rounded px-2 py-1.5 text-sm">
             <option value="">Tutti i tag</option>
             {availableTags.map((tag) => (
@@ -464,7 +365,7 @@ export default function TicketsPage() {
         )}
         {(filters.projectId || filters.status || filters.priority || filters.tagId) && (
           <button
-            onClick={() => setFilters({ projectId: '', status: '', priority: '', tagId: '' })}
+            onClick={() => changeFilters({ projectId: '', status: '', priority: '', tagId: '' })}
             className="text-xs text-gray-500 hover:text-red-500 flex items-center gap-1"
           >
             <X className="w-3 h-3" /> Reset
@@ -635,9 +536,14 @@ export default function TicketsPage() {
                   {projectMembers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                 </select>
               </div>
-              <button onClick={handleCreate} disabled={!form.projectId || !form.title || !form.description}
+              <div>
+                <label htmlFor="ticket-files" className="block text-sm font-medium text-gray-700 mb-1">Allegati (facoltativi)</label>
+                <input id="ticket-files" type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                  onChange={(e) => setPendingFiles(Array.from(e.target.files || []))} className="block w-full text-sm" />
+              </div>
+              <button onClick={handleCreate} disabled={creating || !form.projectId || !form.title || !form.description}
                 className="w-full bg-blue-600 text-white py-2 rounded hover:bg-blue-700 disabled:opacity-50 text-sm font-medium">
-                Crea Ticket
+                {creating ? 'Creazione...' : 'Crea Ticket'}
               </button>
             </div>
           </div>
@@ -648,13 +554,15 @@ export default function TicketsPage() {
       {loading ? (
         <div className="text-gray-500">Caricamento...</div>
       ) : viewMode === 'kanban' ? (
-        renderKanban()
-      ) : (searchResults !== null ? searchResults : tickets).length === 0 ? (
+        <KanbanBoard key={kanbanVersion} params={kanbanParams} priorityColors={priorityColors} />
+      ) : loadError ? (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-sm text-red-700">{loadError}</div>
+      ) : tickets.length === 0 ? (
         <div className="bg-white rounded-lg shadow p-8 text-center text-gray-500">Nessun ticket trovato</div>
       ) : (
         <div className="space-y-2">
           {/* Select all header */}
-          {!searchResults && (
+          {isAdmin && (
             <div className="flex items-center gap-2 px-1 mb-1">
               <input
                 type="checkbox"
@@ -662,23 +570,26 @@ export default function TicketsPage() {
                 onChange={selectAll}
                 className="rounded"
               />
-              <span className="text-xs text-gray-500">Seleziona tutti</span>
+              <span className="text-xs text-gray-500">Seleziona la pagina</span>
             </div>
           )}
-          {(searchResults !== null ? searchResults : tickets).map((t) => (
+          {tickets.map((t) => (
             <div key={t.id} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={selectedIds.has(t.id)}
-                onChange={() => toggleSelect(t.id)}
-                onClick={e => e.stopPropagation()}
-                className="rounded flex-shrink-0"
-              />
+              {/* Le azioni di massa sono riservate agli admin */}
+              {isAdmin && (
+                <input
+                  type="checkbox"
+                  aria-label={`Seleziona ${t.title}`}
+                  checked={selectedIds.has(t.id)}
+                  onChange={() => toggleSelect(t.id)}
+                  className="rounded flex-shrink-0"
+                />
+              )}
               <Link to={`/tickets/${t.id}`}
-                className="flex-1 block bg-white rounded-lg shadow p-4 hover:shadow-md transition-shadow">
-                <div className="flex items-center justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
+                className="flex-1 min-w-0 block bg-white rounded-lg shadow p-4 hover:shadow-md transition-shadow">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
                       {t.isUnread && <span className="inline-block w-2 h-2 rounded-full bg-blue-500 flex-shrink-0" />}
                       <h3 className={t.isUnread ? 'font-bold text-gray-900' : 'font-medium text-gray-900'}>{t.title}</h3>
                       {!t.takenChargeAt && t.status !== 'RESOLVED' && t.status !== 'CLOSED' && t.type !== 'SERVICE' && (
@@ -689,7 +600,7 @@ export default function TicketsPage() {
                       )}
                       {t.slaStatus === 'red' && <AlertTriangle className="w-4 h-4 text-red-500" />}
                     </div>
-                    <div className="flex items-center gap-2 text-xs text-gray-500">
+                    <div className="flex items-center gap-x-2 flex-wrap text-xs text-gray-500">
                       <span>{t.project?.name}</span>
                       <span>·</span>
                       <span>{t.creator?.name}</span>
@@ -710,8 +621,11 @@ export default function TicketsPage() {
               </Link>
             </div>
           ))}
+          <Pagination page={page} pageSize={PAGE_SIZE} total={total} onChange={goToPage} />
         </div>
       )}
+
+      {showImport && <CsvImportModal onClose={() => setShowImport(false)} onImported={refresh} />}
     </div>
   );
 }

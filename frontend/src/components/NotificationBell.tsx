@@ -4,7 +4,7 @@ import { Bell } from 'lucide-react';
 import api from '../api/client';
 import { Notification } from '../types';
 
-export default function NotificationBell() {
+export default function NotificationBell({ below = false }: { below?: boolean }) {
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -111,7 +111,7 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute bottom-full left-0 mb-2 w-80 rounded-xl shadow-xl z-50 overflow-hidden"
+        <div className={`absolute rounded-xl shadow-xl z-50 overflow-hidden w-80 max-w-[calc(100vw-1.5rem)] ${below ? 'top-full right-0 mt-1' : 'bottom-full left-0 mb-2'}`}
           style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)' }}>
           <div className="flex items-center justify-between px-4 py-3"
             style={{ borderBottom: '1px solid var(--border)' }}>

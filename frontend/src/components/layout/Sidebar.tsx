@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -11,7 +11,16 @@ import {
 import NotificationBell from '../NotificationBell';
 import { LanguageSelector } from '../LanguageSelector';
 
+const phone = window.matchMedia('(max-width: 767px)');
+const usePhone = () =>
+  useSyncExternalStore(
+    (notify) => { phone.addEventListener('change', notify); return () => phone.removeEventListener('change', notify); },
+    () => phone.matches,
+  );
+
 export default function Sidebar() {
+  // Una sola campanella montata alla volta: ognuna tiene aperta una connessione al server
+  const isPhone = usePhone();
   const { user, logout, isAdmin, isProjectAdmin } = useAuth();
   const { dark, toggleDark } = useTheme();
   const { settings, logoUrl } = useAppSettings();
@@ -34,7 +43,7 @@ export default function Sidebar() {
 
   const sidebarContent = (
     <aside
-      className="w-64 min-h-screen flex flex-col transition-colors duration-200"
+      className="w-64 h-full flex flex-col transition-colors duration-200"
       style={{ backgroundColor: 'var(--bg-sidebar)', borderRight: '1px solid var(--border-sidebar)' }}
     >
       {/* Logo */}
@@ -245,7 +254,7 @@ export default function Sidebar() {
               {user?.role === 'ADMIN' ? 'Amministratore' : user?.role === 'PROJECT_ADMIN' ? 'Admin Progetto' : 'Cliente'}
             </div>
           </div>
-          <NotificationBell />
+          {!isPhone && <NotificationBell />}
         </div>
 
         <div className="flex items-center justify-between mb-2">
@@ -276,15 +285,17 @@ export default function Sidebar() {
 
   return (
     <>
-      {/* Mobile hamburger */}
-      <button
-        onClick={() => setMobileOpen(true)}
-        className="md:hidden fixed top-4 left-4 z-50 p-2 rounded-lg shadow-lg"
-        style={{ backgroundColor: 'var(--bg-sidebar)', color: 'var(--text-sidebar)' }}
-        aria-label="Apri menu"
+      {/* Barra in alto sul telefono */}
+      <header
+        className="md:hidden sticky top-0 z-30 flex items-center gap-3 px-3 text-white"
+        style={{ backgroundColor: 'var(--bg-sidebar)', paddingTop: 'env(safe-area-inset-top)' }}
       >
-        <Menu className="w-5 h-5" />
-      </button>
+        <button onClick={() => setMobileOpen(true)} className="p-3 -ml-1" aria-label="Apri menu">
+          <Menu className="w-5 h-5" />
+        </button>
+        <span className="font-semibold truncate flex-1">{settings.appName}</span>
+        {isPhone && <NotificationBell below />}
+      </header>
 
       {/* Desktop */}
       <div className="hidden md:block sticky top-0 h-screen">
@@ -294,11 +305,11 @@ export default function Sidebar() {
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
-          className="md:hidden fixed inset-0 z-40 flex"
+          className="mobile-menu md:hidden fixed inset-0 z-40 flex"
           onClick={close}
         >
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
-          <div className="relative z-50" onClick={e => e.stopPropagation()}>
+          <div className="relative z-50 h-full" onClick={e => e.stopPropagation()}>
             {sidebarContent}
           </div>
         </div>

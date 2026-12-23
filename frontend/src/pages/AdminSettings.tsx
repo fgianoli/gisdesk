@@ -4,10 +4,11 @@ import api from '../api/client';
 import { useAppSettings } from '../context/AppSettingsContext';
 import { CannedResponse, Tag as TagType } from '../types';
 import RichTextEditor from '../components/RichTextEditor';
+import InboundEmailSettings, { InboundSettings } from '../components/InboundEmailSettings';
 
 type Tab = 'email' | 'general' | 'system' | 'assignment' | 'canned' | 'tags';
 
-interface SettingsData {
+interface SettingsData extends InboundSettings {
   smtpHost: string;
   smtpPort: string;
   smtpUser: string;
@@ -25,12 +26,27 @@ const defaultSettings: SettingsData = {
   smtpFrom: 'noreply@gisdesk.local',
   appName: 'GISdesk',
   frontendUrl: 'http://localhost:3000',
+  imapEnabled: 'false',
+  imapHost: '',
+  imapPort: '993',
+  imapUser: '',
+  imapPass: '',
+  imapAddress: '',
 };
+
+/** Informazioni di sola lettura che accompagnano le impostazioni */
+interface MailStatus {
+  mailSource: string | null;
+  mailHost: string;
+  mailFailure: { at: string; message: string } | null;
+  secretsSet: { smtpPass?: boolean; imapPass?: boolean };
+}
 
 export default function AdminSettings() {
   const { logoUrl, refresh: refreshAppSettings } = useAppSettings();
   const [activeTab, setActiveTab] = useState<Tab>('email');
   const [settings, setSettings] = useState<SettingsData>(defaultSettings);
+  const [mailStatus, setMailStatus] = useState<MailStatus>({ mailSource: null, mailHost: '', mailFailure: null, secretsSet: {} });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
@@ -40,10 +56,14 @@ export default function AdminSettings() {
   const [logoMsg, setLogoMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
+  const loadSettings = async () => {
+    const { mailSource, mailHost, mailFailure, secretsSet, ...values } = (await api.get<SettingsData & MailStatus>('/settings')).data;
+    setSettings({ ...defaultSettings, ...values });
+    setMailStatus({ mailSource, mailHost, mailFailure, secretsSet });
+  };
+
   useEffect(() => {
-    api.get<SettingsData>('/settings').then((r) => {
-      setSettings({ ...defaultSettings, ...r.data });
-    }).catch(() => {}).finally(() => setLoading(false));
+    loadSettings().catch(() => {}).finally(() => setLoading(false));
   }, []);
 
   const handleChange = (key: keyof SettingsData, value: string) => {
@@ -55,6 +75,7 @@ export default function AdminSettings() {
     setSaveMsg(null);
     try {
       await api.put('/settings', settings);
+      await loadSettings();
       setSaveMsg({ type: 'success', text: 'Impostazioni salvate con successo.' });
     } catch {
       setSaveMsg({ type: 'error', text: 'Errore durante il salvataggio.' });
@@ -113,7 +134,7 @@ export default function AdminSettings() {
   };
 
   const tabs: { key: Tab; label: string; icon: React.ReactNode }[] = [
-    { key: 'email', label: 'Email SMTP', icon: <Mail className="w-4 h-4" /> },
+    { key: 'email', label: 'Email', icon: <Mail className="w-4 h-4" /> },
     { key: 'general', label: 'Generale', icon: <Settings className="w-4 h-4" /> },
     { key: 'assignment', label: 'Assegnazione Auto', icon: <GitBranch className="w-4 h-4" /> },
     { key: 'canned', label: 'Risposte Rapide', icon: <MessageSquare className="w-4 h-4" /> },
@@ -140,12 +161,12 @@ export default function AdminSettings() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-gray-200 mb-6">
+      <div className="flex gap-1 border-b border-gray-200 mb-6 overflow-x-auto">
         {tabs.map((tab) => (
           <button
             key={tab.key}
             onClick={() => setActiveTab(tab.key)}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+            className={`flex flex-shrink-0 items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
               activeTab === tab.key
                 ? 'border-emerald-600 text-emerald-700'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -163,12 +184,21 @@ export default function AdminSettings() {
           <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-3 text-sm text-emerald-800 flex items-start gap-2">
             <Info className="w-4 h-4 mt-0.5 flex-shrink-0" />
             <span>
-              In sviluppo locale le email vengono catturate da Mailhog su{' '}
-              <a href="http://localhost:8025" target="_blank" rel="noopener noreferrer" className="underline font-medium">
-                http://localhost:8025
-              </a>
+              {mailStatus.mailSource
+                ? <>Le email partono da <strong>{mailStatus.mailHost}</strong> (configurazione: {mailStatus.mailSource}). </>
+                : <>Nessun server SMTP configurato: le email non partono. </>}
+              Se compili "SMTP Host" qui sotto valgono questi dati, se lo lasci vuoto vale il file .env del server.
             </span>
           </div>
+
+          {mailStatus.mailFailure && (
+            <div className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 text-sm text-red-700 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+              <span className="break-words min-w-0">
+                L'ultima email non è partita ({new Date(mailStatus.mailFailure.at).toLocaleString('it-IT')}): {mailStatus.mailFailure.message}
+              </span>
+            </div>
+          )}
 
           <div className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
             <h2 className="text-base font-semibold text-gray-800">Configurazione SMTP</h2>
@@ -210,7 +240,8 @@ export default function AdminSettings() {
                   type="password"
                   value={settings.smtpPass}
                   onChange={(e) => handleChange('smtpPass', e.target.value)}
-                  placeholder="••••••••"
+                  autoComplete="new-password"
+                  placeholder={mailStatus.secretsSet.smtpPass ? 'Impostata: lascia vuoto per non cambiarla' : ''}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 />
               </div>
@@ -236,6 +267,8 @@ export default function AdminSettings() {
               </div>
             </div>
           </div>
+
+          <InboundEmailSettings settings={settings} passwordSet={!!mailStatus.secretsSet.imapPass} onChange={handleChange} />
 
           {testMsg && (
             <div className={`rounded-lg px-4 py-3 text-sm flex items-center gap-2 ${testMsg.type === 'success' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-red-50 border border-red-200 text-red-700'}`}>

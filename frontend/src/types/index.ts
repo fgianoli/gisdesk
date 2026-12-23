@@ -121,6 +121,7 @@ export interface TicketHistoryEntry {
 
 export interface TicketAttachment {
   id: string;
+  isInternal?: boolean;
   ticketId: string;
   uploadedById: string;
   filename: string;

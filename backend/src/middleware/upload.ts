@@ -33,16 +33,20 @@ const MIME_BY_EXT: Record<string, string> = {
 
 const extOf = (name: string) => path.extname(name).toLowerCase();
 
+/** Tipo del file ricavato dall'estensione, o undefined se non è ammesso. */
+export const allowedMimetype = (name: string): string | undefined => MIME_BY_EXT[extOf(name)];
+export const storedFilename = (name: string) => `${uuidv4()}${extOf(name)}`;
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-    filename: (_req, file, cb) => cb(null, `${uuidv4()}${extOf(file.originalname)}`),
+    filename: (_req, file, cb) => cb(null, storedFilename(file.originalname)),
   }),
   limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     // multer 1.x legge il nome come latin1: ripristina gli accenti
     file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
-    const mime = MIME_BY_EXT[extOf(file.originalname)];
+    const mime = allowedMimetype(file.originalname);
     if (!mime) return cb(new Error('UNSUPPORTED_TYPE'));
     file.mimetype = mime;
     cb(null, true);

@@ -26,6 +26,9 @@ GISdesk è una piattaforma web completa per la gestione del supporto tecnico e d
 - **Template ticket** — modelli predefiniti per tipologie ricorrenti
 - **Bulk operations** — chiudi, assegna o cambia priorità a più ticket in una volta
 - **Import da CSV** — migrazione da altri sistemi
+- **Risposta via email** — chi risponde alla notifica scrive nel ticket, foto comprese
+- **Immagini nel testo** — screenshot incollati o foto dal telefono
+- **Campi personalizzati** per progetto
 
 ### 📁 Gestione Progetti
 - Stato progetto: Attivo, In pausa, Completato, Archiviato
