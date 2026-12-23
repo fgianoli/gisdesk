@@ -4,11 +4,13 @@ import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { Ticket, User, TicketAttachment, TimeEntry, TicketDependency, CannedResponse, Tag, Todo } from '../types';
 import {
-  ArrowLeft, Clock, AlertTriangle, Send, Edit2, Save, X, Paperclip, Download, Image,
+  ArrowLeft, Clock, AlertTriangle, Send, Edit2, Save, X, Paperclip, Image,
   Timer, Link2, Plus, Trash2, Star, Lock, MessageSquare, Merge, Tag as TagIcon, ListTodo, Circle, CheckCircle2, CircleDot,
 } from 'lucide-react';
 import RichTextEditor from '../components/RichTextEditor';
 import RichTextDisplay from '../components/RichTextDisplay';
+import AttachmentPreview from '../components/AttachmentPreview';
+import { extractInlineImages, hasInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
 
 const priorityColors: Record<string, string> = {
   LOW: 'bg-green-100 text-green-800',
@@ -343,8 +345,14 @@ export default function TicketDetail() {
 
   const handleComment = async () => {
     if (!comment.trim()) return;
+    if (isInternal && hasInlineImages(comment)) {
+      alert('Nelle note interne non si possono incollare immagini: verrebbero salvate tra gli allegati, visibili anche al cliente.');
+      return;
+    }
     try {
-      await api.post(`/tickets/${id}/comments`, { content: comment, isInternal });
+      const { html, files } = extractInlineImages(comment);
+      await api.post(`/tickets/${id}/comments`, { content: html, isInternal });
+      reportUploadFailures(await uploadTicketFiles(id!, files));
       setComment('');
       setIsInternal(false);
       fetchTicket();
@@ -358,16 +366,8 @@ export default function TicketDetail() {
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
-      for (const file of Array.from(files)) {
-        const formData = new FormData();
-        formData.append('file', file);
-        await api.post(`/tickets/${id}/attachments`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
-      }
+      reportUploadFailures(await uploadTicketFiles(id!, Array.from(files)));
       fetchTicket();
-    } catch (err: any) {
-      alert(err.response?.data?.error || 'Errore nel caricamento');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -504,7 +504,6 @@ export default function TicketDetail() {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const isImage = (mimetype: string) => mimetype.startsWith('image/');
 
   const ticketTagIds = new Set(ticket?.tags?.map((tt) => tt.tagId) || []);
   const unaddedTags = availableTags.filter((t) => !ticketTagIds.has(t.id));
@@ -970,25 +969,7 @@ export default function TicketDetail() {
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             {ticket.attachments.map((att) => (
               <div key={att.id} className="relative group border rounded-lg overflow-hidden bg-gray-50">
-                {isImage(att.mimetype) ? (
-                  <a href={`/api/attachments/${att.id}`} target="_blank" rel="noopener noreferrer">
-                    <img
-                      src={`/api/attachments/${att.id}`}
-                      alt={att.originalName}
-                      className="w-full h-24 object-cover"
-                    />
-                  </a>
-                ) : (
-                  <a
-                    href={`/api/attachments/${att.id}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex flex-col items-center justify-center h-24 text-gray-400 hover:text-blue-600"
-                  >
-                    <Download className="w-8 h-8 mb-1" />
-                    <span className="text-xs text-center px-1 truncate w-full text-center">{att.originalName}</span>
-                  </a>
-                )}
+                <AttachmentPreview url={`/attachments/${att.id}`} name={att.originalName} mimetype={att.mimetype} />
                 <div className="p-2 border-t bg-white">
                   <p className="text-xs text-gray-700 truncate" title={att.originalName}>{att.originalName}</p>
                   <p className="text-xs text-gray-400">{formatSize(att.size)}</p>

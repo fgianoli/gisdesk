@@ -137,8 +137,9 @@ app.use('/api/assignment-rules', assignmentRulesRoutes);
 app.use('/api/canned-responses', cannedResponsesRoutes);
 app.use('/api/tags', tagsRoutes);
 
-// Serve uploaded files (logo, attachments) – public access for logo
+// Solo il logo è pubblico: gli allegati passano dalle route autenticate
 app.get('/api/uploads/:filename', (req, res) => {
+  if (!/^logo_[\w-]+\.\w+$/.test(req.params.filename)) return res.status(404).json({ error: 'File non trovato' });
   const filePath = path.join(UPLOADS_DIR, req.params.filename);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'File non trovato' });
   res.sendFile(path.resolve(filePath));

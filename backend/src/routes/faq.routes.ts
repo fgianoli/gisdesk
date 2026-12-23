@@ -1,44 +1,13 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
-import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import { v4 as uuidv4 } from 'uuid';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { UPLOADS_DIR, uploadFile, sendStoredFile } from '../middleware/upload';
+import { canAccessProject } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
-
-const UPLOADS_DIR = process.env.UPLOADS_DIR || '/app/uploads';
-if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    cb(null, `${uuidv4()}${ext}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 20 * 1024 * 1024 }, // 20MB per documenti di progetto
-  fileFilter: (_req, file, cb) => {
-    const allowed = [
-      'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'application/vnd.ms-excel',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'application/vnd.ms-powerpoint',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      'text/plain', 'application/zip',
-    ];
-    if (allowed.includes(file.mimetype)) cb(null, true);
-    else cb(new Error('Tipo file non supportato'));
-  },
-});
 
 // Get FAQs for a project
 router.get('/project/:projectId', authMiddleware, async (req, res) => {
@@ -149,6 +118,7 @@ router.delete('/documents/:id', authMiddleware, adminOnly, async (req, res) => {
 // Lista allegati di un progetto
 router.get('/project-attachments/:projectId', authMiddleware, async (req, res) => {
   try {
+    if (!(await canAccessProject(req.user!, req.params.projectId))) return res.status(403).json({ error: 'Accesso negato' });
     const attachments = await prisma.projectAttachment.findMany({
       where: { projectId: req.params.projectId },
       include: { uploadedBy: { select: { id: true, name: true } } },
@@ -161,7 +131,7 @@ router.get('/project-attachments/:projectId', authMiddleware, async (req, res) =
 });
 
 // Upload allegato di progetto (admin)
-router.post('/project-attachments/:projectId', authMiddleware, adminOnly, upload.single('file'), async (req, res) => {
+router.post('/project-attachments/:projectId', authMiddleware, adminOnly, uploadFile, async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Nessun file caricato' });
 
@@ -196,12 +166,9 @@ router.get('/project-attachments/file/:id', authMiddleware, async (req, res) => 
     const attachment = await prisma.projectAttachment.findUnique({ where: { id: req.params.id } });
     if (!attachment) return res.status(404).json({ error: 'Allegato non trovato' });
 
-    const filePath = path.join(UPLOADS_DIR, attachment.filename);
-    if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'File non trovato' });
+    if (!(await canAccessProject(req.user!, attachment.projectId))) return res.status(403).json({ error: 'Accesso negato' });
 
-    res.setHeader('Content-Type', attachment.mimetype);
-    res.setHeader('Content-Disposition', `inline; filename="${attachment.originalName}"`);
-    res.sendFile(path.resolve(filePath));
+    sendStoredFile(res, attachment);
   } catch {
     res.status(500).json({ error: 'Errore server' });
   }

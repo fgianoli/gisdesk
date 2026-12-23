@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import RichTextEditor from '../components/RichTextEditor';
+import AttachmentPreview from '../components/AttachmentPreview';
+import { extractInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -27,7 +29,6 @@ import {
   CheckCircle2,
   Circle,
   Paperclip,
-  Download,
   ExternalLink,
   MessageSquare,
   Pin,
@@ -661,19 +662,16 @@ function TicketsTab({
     if (!form.description || form.description.length < 10) { setCreateError('La descrizione deve avere almeno 10 caratteri'); return; }
     setSubmitting(true);
     try {
+      const { html, files } = extractInlineImages(form.description);
       const res = await api.post('/tickets', {
         projectId,
         title: form.title,
-        description: form.description,
+        description: html,
         priority: form.priority,
         assigneeId: form.assigneeId || undefined,
       });
       const ticketId = res.data.id;
-      // Upload pending files
-      for (const file of pendingFiles) {
-        const fd = new FormData(); fd.append('file', file);
-        await api.post(`/tickets/${ticketId}/attachments`, fd, { headers: { 'Content-Type': 'multipart/form-data' } }).catch(() => {});
-      }
+      reportUploadFailures(await uploadTicketFiles(ticketId, [...files, ...pendingFiles]));
       setShowModal(false);
       setCreateError(null);
       setForm({ title: '', description: '', priority: 'MEDIUM', assigneeId: '' });
@@ -1839,7 +1837,6 @@ function DocumentsTab({
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const isImage = (mime: string) => mime.startsWith('image/');
 
   if (loading)
     return (
@@ -1882,17 +1879,7 @@ function DocumentsTab({
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             {attachments.map((att) => (
               <div key={att.id} className="relative group border rounded-lg overflow-hidden bg-gray-50">
-                {isImage(att.mimetype) ? (
-                  <a href={`/api/faq/project-attachments/file/${att.id}`} target="_blank" rel="noopener noreferrer">
-                    <img src={`/api/faq/project-attachments/file/${att.id}`} alt={att.originalName} className="w-full h-24 object-cover" />
-                  </a>
-                ) : (
-                  <a href={`/api/faq/project-attachments/file/${att.id}`} target="_blank" rel="noopener noreferrer"
-                    className="flex flex-col items-center justify-center h-24 text-gray-400 hover:text-indigo-600">
-                    <Download size={28} className="mb-1" />
-                    <span className="text-xs px-1 truncate w-full text-center">{att.originalName}</span>
-                  </a>
-                )}
+                <AttachmentPreview url={`/faq/project-attachments/file/${att.id}`} name={att.originalName} mimetype={att.mimetype} />
                 <div className="p-2 border-t bg-white">
                   <p className="text-xs text-gray-700 truncate" title={att.originalName}>{att.originalName}</p>
                   <p className="text-xs text-gray-400">{formatSize(att.size)} · {att.uploadedBy.name}</p>

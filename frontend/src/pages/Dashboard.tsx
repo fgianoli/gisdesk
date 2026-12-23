@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import RichTextEditor from '../components/RichTextEditor';
+import { extractInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -157,12 +158,10 @@ const Dashboard: React.FC = () => {
     if (!createForm.description || createForm.description.length < 10) { setCreateError('La descrizione deve avere almeno 10 caratteri'); return; }
     setCreateSubmitting(true);
     try {
-      const res = await api.post('/tickets', { ...createForm });
+      const { html, files } = extractInlineImages(createForm.description);
+      const res = await api.post('/tickets', { ...createForm, description: html });
       const ticketId = res.data.id;
-      for (const file of pendingFiles) {
-        const fd = new FormData(); fd.append('file', file);
-        await api.post(`/tickets/${ticketId}/attachments`, fd, { headers: { 'Content-Type': 'multipart/form-data' } }).catch(() => {});
-      }
+      reportUploadFailures(await uploadTicketFiles(ticketId, [...files, ...pendingFiles]));
       setShowCreateModal(false);
       setCreateForm({ projectId: '', title: '', description: '', priority: 'MEDIUM', type: 'STANDARD' });
       setPendingFiles([]);

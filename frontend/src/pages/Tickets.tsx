@@ -5,6 +5,7 @@ import api from '../api/client';
 import { Ticket, Project, User, TicketTemplate, SavedFilter, Tag } from '../types';
 import { Plus, Filter, Clock, AlertTriangle, X, List, LayoutGrid, Download, Save, Bookmark, Trash2, Search } from 'lucide-react';
 import RichTextEditor from '../components/RichTextEditor';
+import { extractInlineImages, uploadTicketFiles, reportUploadFailures } from '../utils/attachments';
 import {
   DndContext, DragEndEvent, DragOverlay, DragStartEvent,
   PointerSensor, useSensor, useSensors, closestCorners,
@@ -188,7 +189,9 @@ export default function TicketsPage() {
     if (!form.title || form.title.length < 3) { alert('Il titolo deve avere almeno 3 caratteri'); return; }
     if (!form.description || form.description.length < 10) { alert('La descrizione deve avere almeno 10 caratteri'); return; }
     try {
-      await api.post('/tickets', { ...form, assigneeId: form.assigneeId || undefined });
+      const { html, files } = extractInlineImages(form.description);
+      const res = await api.post('/tickets', { ...form, description: html, assigneeId: form.assigneeId || undefined });
+      reportUploadFailures(await uploadTicketFiles(res.data.id, files));
       setShowCreate(false);
       setForm({ projectId: '', title: '', description: '', priority: 'MEDIUM', assigneeId: '', type: 'STANDARD' });
       fetchTickets();
