@@ -51,3 +51,19 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: prova-ci
+      JWT_SECRET: chiave-usata-solo-in-questa-prova-automatica
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - run: docker compose up -d
+      - name: L'applicazione risponde
+        run: curl -fsS --retry 30 --retry-delay 3 --retry-all-errors http://localhost:3000/api/settings/public
+      - name: Il backup funziona
+        run: docker compose exec -T backup backup.sh
+      - if: failure()
+        run: docker compose logs

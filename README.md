@@ -7,6 +7,10 @@
 
 **Helpdesk & Project Management** — sistema dockerizzato per la gestione di ticket, progetti e team, sviluppato da [studiogis.eu](https://studiogis.eu).
 
+<img src="docs/eu.svg" alt="" height="14"> **Proudly made in EU** · [Licenza Apache 2.0](LICENSE) · [Guida di installazione](INSTALL.md)
+
+![Dettaglio di un ticket con immagine nel testo](docs/screenshot/ticket-dettaglio.png)
+
 ---
 
 ## Cos'è GISdesk
@@ -14,6 +18,23 @@
 GISdesk è una piattaforma web completa per la gestione del supporto tecnico e dei progetti. Permette di tracciare ticket di assistenza, monitorare SLA, coordinare il team su progetti con Gantt e TODO list, e comunicare con i clienti tramite notifiche email e in-app.
 
 È pensato per aziende di medie dimensioni che hanno bisogno di un sistema professionale, self-hosted, senza dipendere da servizi esterni a pagamento come Zendesk o Jira.
+
+---
+
+## Schermate
+
+I dati mostrati sono inventati.
+
+| Dashboard | Elenco dei ticket |
+|---|---|
+| ![Dashboard](docs/screenshot/dashboard.png) | ![Elenco dei ticket](docs/screenshot/ticket-elenco.png) |
+| **Kanban** | **Gantt di progetto** |
+| ![Kanban](docs/screenshot/ticket-kanban.png) | ![Gantt](docs/screenshot/progetto-gantt.png) |
+
+<p>
+  <img src="docs/screenshot/telefono-elenco.png" alt="Elenco dei ticket sul telefono" width="260">
+  <img src="docs/screenshot/telefono-ticket.png" alt="Ticket sul telefono" width="260">
+</p>
 
 ---
 
@@ -45,7 +66,7 @@ GISdesk è una piattaforma web completa per la gestione del supporto tecnico e d
 - Assegnazione ruoli per progetto: **Manager** (riceve notifiche ticket) e **Membro**
 
 ### 👥 Gestione Utenti
-- Ruoli globali: **Admin** (accesso completo) e **Client** (accesso limitato ai propri progetti)
+- Ruoli globali: **Admin** (accesso completo), **Project Admin** (gestione dei progetti assegnati) e **Client** (accesso limitato ai propri progetti)
 - Profilo utente con avatar, telefono, azienda
 - I client vedono solo i ticket dei propri progetti
 
@@ -68,6 +89,8 @@ GISdesk è una piattaforma web completa per la gestione del supporto tecnico e d
 ### 🔒 Sicurezza
 - Autenticazione JWT (7 giorni)
 - **2FA TOTP** — Google Authenticator / Authy
+- **Recupero password** via email
+- **Backup automatico** notturno di database e allegati, con copia SFTP facoltativa
 - Rate limiting su login e API
 - Audit log completo — chi ha fatto cosa e quando
 - Sanitizzazione input contro XSS
@@ -126,12 +149,25 @@ cd gisdesk
 cp .env.example .env
 ```
 
-Per lo sviluppo locale non serve cambiare nulla — Mailhog cattura tutte le email.
+Nel `.env` vanno impostati questi valori. L'applicazione non parte con la `JWT_SECRET` di esempio.
+
+```env
+POSTGRES_PASSWORD=una_password_qualsiasi
+JWT_SECRET=                       # genera con: openssl rand -base64 48
+FRONTEND_URL=http://localhost:3000
+TRUST_PROXY_HOPS=1
+
+# Mailhog cattura tutte le email
+SMTP_HOST=mailhog
+SMTP_PORT=1025
+SMTP_USER=
+SMTP_PASS=
+```
 
 ### 3. Avvia i container
 ```bash
-docker-compose build
-docker-compose up -d
+docker compose build
+docker compose up -d
 ```
 
 ### 4. Accedi
@@ -171,12 +207,13 @@ SMTP_USER=noreply@tuodominio.com
 SMTP_PASS=password_smtp
 SMTP_FROM=noreply@tuodominio.com
 FRONTEND_URL=https://gisdesk.tuodominio.com
+TRUST_PROXY_HOPS=2               # 2 con un reverse proxy davanti, 1 senza
 ```
 
 ### 3. Build e avvio
 ```bash
-docker-compose build
-docker-compose up -d
+docker compose build
+docker compose up -d
 ```
 
 ### 4. Reverse proxy nginx con SSL
@@ -189,6 +226,8 @@ server {
 
     ssl_certificate     /etc/letsencrypt/live/tuodominio.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/tuodominio.com/privkey.pem;
+
+    client_max_body_size 25M;   # allegati
 
     location / {
         proxy_pass http://localhost:3000;
@@ -209,8 +248,8 @@ server {
 ```bash
 cd /opt/gisdesk
 git pull
-docker-compose build
-docker-compose up -d
+docker compose build
+docker compose up -d
 ```
 
 ---
@@ -234,6 +273,8 @@ gisdesk/
 │       ├── services/           # Email, SLA
 │       ├── middleware/         # Auth, validazione
 │       └── config/
+│
+├── backup/                     # Backup e ripristino
 │
 └── frontend/                   # React + Vite
     ├── Dockerfile
@@ -287,3 +328,5 @@ Apache 2.0 — vedi [LICENSE](LICENSE)
 ## Sviluppato da
 
 [**studiogis.eu**](https://studiogis.eu) — GIS, sviluppo software e soluzioni digitali per il territorio.
+
+<img src="docs/eu.svg" alt="" height="14"> Proudly made in EU

@@ -103,7 +103,10 @@ SMTP_FROM=noreply@tuodominio.com
 FRONTEND_URL=https://gisdesk.tuodominio.com   # ← obbligatorio
 
 # ── OPENAI (opzionale) ───────────────────────
-OPENAI_API_KEY=sk-...   # lascia vuoto per disabilitare l'AI Assistant
+OPENAI_API_KEY=   # vuoto = AI Assistant disabilitato
+
+# ── PROXY ────────────────────────────────────
+TRUST_PROXY_HOPS=2   # 2 con nginx davanti come al passo 6, 1 senza
 ```
 
 ### Genera una JWT_SECRET sicura
@@ -147,6 +150,7 @@ gisdesk-postgres-1        Up        5432/tcp
 gisdesk-backend-1         Up        4000/tcp
 gisdesk-frontend-1        Up        0.0.0.0:3000->80/tcp
 gisdesk-mailhog-1         Up        ...
+gisdesk-backup-1          Up
 ```
 
 > In questa fase GISdesk è accessibile su `http://IP_SERVER:3000` ma **senza SSL**.
@@ -371,7 +375,7 @@ docker compose up -d
 ### Le email non arrivano
 
 1. Vai in **Impostazioni → Email SMTP** e usa "Invia email di test"
-2. Controlla i log del backend: `docker compose logs backend | grep SMTP`
+2. Controlla i log del backend: `docker compose logs backend | grep EMAIL`
 3. Verifica che la porta 587 non sia bloccata dal firewall del server
 
 ### Errore 502 Bad Gateway
@@ -417,13 +421,13 @@ I dati vengono salvati in **volumi Docker** che sopravvivono ai riavvii:
 
 | Volume | Contenuto |
 |---|---|
-| `postgres_data` | Database PostgreSQL |
+| `pgdata` | Database PostgreSQL |
 | `uploads` | File allegati, logo, avatar |
 
 Per vedere dove sono fisicamente:
 
 ```bash
-docker volume inspect gisdesk_postgres_data
+docker volume inspect gisdesk_pgdata
 docker volume inspect gisdesk_uploads
 ```
 

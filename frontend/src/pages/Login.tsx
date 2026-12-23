@@ -170,6 +170,7 @@ const Login: React.FC = () => {
             className="text-indigo-500 hover:text-indigo-400 transition-colors font-medium">
             studiogis.eu
           </a>
+          <span className="block mt-1">Proudly made in EU <img src="/eu.svg" alt="" className="inline-block h-[0.8em] w-auto align-baseline" /></span>
         </p>
       </div>
     </div>

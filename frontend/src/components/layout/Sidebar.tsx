@@ -275,6 +275,7 @@ export default function Sidebar() {
             style={{ color: 'var(--text-sidebar)', opacity: 0.6 }}
           >
             GISdesk by studiogis.eu
+            <span className="block">Proudly made in EU <img src="/eu.svg" alt="" className="inline-block h-[0.8em] w-auto align-baseline" /></span>
           </a>
         </div>
       </div>
