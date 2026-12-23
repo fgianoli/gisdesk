@@ -6,11 +6,12 @@ import path from 'path';
 import fs from 'fs';
 import { authMiddleware, signSession } from '../middleware/auth';
 import { v4 as uuidv4 } from 'uuid';
+import { UPLOADS_DIR } from '../middleware/upload';
 
 const router = Router();
 const prisma = new PrismaClient();
 
-const AVATARS_DIR = '/app/uploads/avatars';
+const AVATARS_DIR = path.join(UPLOADS_DIR, 'avatars');
 if (!fs.existsSync(AVATARS_DIR)) fs.mkdirSync(AVATARS_DIR, { recursive: true });
 
 const avatarStorage = multer.diskStorage({
