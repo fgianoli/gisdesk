@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly, adminOrProjectAdmin } from '../middleware/auth';
+import { ensureProjectAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -41,6 +42,7 @@ router.get('/', authMiddleware, adminOrProjectAdmin, async (req, res) => {
 // Get todos for a project
 router.get('/project/:projectId', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureProjectAccess(req, res, req.params.projectId))) return;
     const todos = await prisma.todo.findMany({
       where: { projectId: req.params.projectId },
       include: {
@@ -59,6 +61,7 @@ router.get('/project/:projectId', authMiddleware, async (req, res) => {
 router.post('/', authMiddleware, adminOrProjectAdmin, async (req, res) => {
   try {
     const { projectId, title, userId, dueDate, recurrence, ticketId } = req.body;
+    if (!(await ensureProjectAccess(req, res, projectId))) return;
     const todo = await prisma.todo.create({
       data: {
         projectId,
@@ -86,6 +89,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     const existing = await prisma.todo.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ error: 'Todo non trovato' });
+    if (!(await ensureProjectAccess(req, res, existing.projectId))) return;
 
     const data: any = {};
     if (title !== undefined) data.title = title;
@@ -138,6 +142,10 @@ router.put('/:id', authMiddleware, async (req, res) => {
 // Delete todo (admin or project_admin)
 router.delete('/:id', authMiddleware, adminOrProjectAdmin, async (req, res) => {
   try {
+    const existing = await prisma.todo.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: 'Todo non trovato' });
+    if (!(await ensureProjectAccess(req, res, existing.projectId))) return;
+
     await prisma.todo.delete({ where: { id: req.params.id } });
     res.json({ success: true });
   } catch {

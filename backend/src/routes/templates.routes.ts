@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { ensureProjectAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -9,6 +10,7 @@ const prisma = new PrismaClient();
 router.get('/', authMiddleware, async (req, res) => {
   try {
     const { projectId } = req.query;
+    if (projectId && !(await ensureProjectAccess(req, res, String(projectId)))) return;
     let where: any = {};
 
     if (req.user!.role !== 'ADMIN') {

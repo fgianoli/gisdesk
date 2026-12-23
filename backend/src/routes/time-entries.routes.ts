@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { ensureTicketAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -56,6 +57,7 @@ router.get('/export', authMiddleware, adminOnly, async (req, res) => {
 // GET /api/time-entries/ticket/:ticketId
 router.get('/ticket/:ticketId', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureTicketAccess(req, res, req.params.ticketId))) return;
     const entries = await prisma.timeEntry.findMany({
       where: { ticketId: req.params.ticketId },
       include: { user: { select: { id: true, name: true } } },
@@ -75,8 +77,7 @@ router.post('/', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'ticketId e minutes (> 0) sono obbligatori' });
     }
 
-    const ticket = await prisma.ticket.findUnique({ where: { id: ticketId } });
-    if (!ticket) return res.status(404).json({ error: 'Ticket non trovato' });
+    if (!(await ensureTicketAccess(req, res, ticketId))) return;
 
     const entry = await prisma.timeEntry.create({
       data: {

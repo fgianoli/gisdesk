@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { sanitizeRichText } from '../services/sanitize.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -27,7 +28,7 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
     const response = await prisma.cannedResponse.create({
       data: {
         title,
-        content,
+        content: sanitizeRichText(content),
         category: category || null,
         sortOrder: sortOrder !== undefined ? Number(sortOrder) : 0,
       },
@@ -44,7 +45,7 @@ router.put('/:id', authMiddleware, adminOnly, async (req, res) => {
     const { title, content, category, sortOrder } = req.body;
     const data: any = {};
     if (title !== undefined) data.title = title;
-    if (content !== undefined) data.content = content;
+    if (content !== undefined) data.content = sanitizeRichText(content);
     if (category !== undefined) data.category = category || null;
     if (sortOrder !== undefined) data.sortOrder = Number(sortOrder);
 

@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { ensureProjectAccess, ensureTicketAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
 
 router.get('/project/:projectId', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureProjectAccess(req, res, req.params.projectId))) return;
     const fields = await prisma.customField.findMany({
       where: { projectId: req.params.projectId },
       orderBy: { sortOrder: 'asc' },
@@ -55,6 +57,7 @@ router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
 // Get/set field values for a ticket
 router.get('/ticket/:ticketId', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureTicketAccess(req, res, req.params.ticketId))) return;
     const values = await prisma.customFieldValue.findMany({
       where: { ticketId: req.params.ticketId },
       include: { customField: true },
@@ -67,6 +70,7 @@ router.get('/ticket/:ticketId', authMiddleware, async (req, res) => {
 
 router.post('/ticket/:ticketId/values', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureTicketAccess(req, res, req.params.ticketId))) return;
     const { values } = req.body; // [{ customFieldId, value }]
     if (!Array.isArray(values)) return res.status(400).json({ error: 'values deve essere un array' });
 

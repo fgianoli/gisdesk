@@ -258,7 +258,7 @@ Apri `https://gisdesk.tuodominio.com` nel browser.
 ### Credenziali iniziali
 ```
 Email:    admin@ticketing.local
-Password: admin123
+Password: generata al primo avvio, si legge con: docker compose logs backend | grep "admin iniziale"
 ```
 
 > ⚠️ **Cambia subito la password** da Profilo → Modifica Password

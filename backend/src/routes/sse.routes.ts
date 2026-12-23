@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
-import jwt from 'jsonwebtoken';
-import { env } from '../config/env';
+import { verifySession } from '../middleware/auth';
 
 const router = Router();
 
@@ -24,16 +23,17 @@ export function pushEventToAll(event: string, data: object) {
   });
 }
 
-router.get('/subscribe', (req: Request, res: Response) => {
+router.get('/subscribe', async (req: Request, res: Response) => {
   const token = (req.headers.authorization?.replace('Bearer ', '') || req.query.token) as string;
   if (!token) return res.status(401).json({ error: 'Token mancante' });
 
   let userId: string;
   try {
-    const payload = jwt.verify(token, env.JWT_SECRET) as any;
-    userId = payload.userId;
+    const user = await verifySession(token);
+    if (!user) return res.status(401).json({ error: 'Token non valido' });
+    userId = user.userId;
   } catch {
-    return res.status(401).json({ error: 'Token non valido' });
+    return res.status(500).json({ error: 'Errore server' });
   }
 
   res.setHeader('Content-Type', 'text/event-stream');

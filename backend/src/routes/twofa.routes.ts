@@ -21,6 +21,10 @@ router.post('/setup', authMiddleware, async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
     if (!user) return res.status(404).json({ error: 'Utente non trovato' });
 
+    // Altrimenti chi ruba una sessione potrebbe azzerare la 2FA senza conoscere il codice
+    const existing = await prisma.twoFactorAuth.findUnique({ where: { userId: user.id } });
+    if (existing?.enabled) return res.status(400).json({ error: '2FA già attiva: disattivala prima di riconfigurarla' });
+
     const secret = speakeasy.generateSecret({ name: `GISdesk (${user.email})`, issuer: 'GISdesk' });
 
     await prisma.twoFactorAuth.upsert({

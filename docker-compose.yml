@@ -7,11 +7,12 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ticketing}
       POSTGRES_USER: ${POSTGRES_USER:-ticketing}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ticketing_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?impostare POSTGRES_PASSWORD nel file .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Solo dal server stesso: Docker aggira il firewall ufw sulle porte pubblicate
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ticketing}"]
       interval: 5s
@@ -25,8 +26,9 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-ticketing}:${POSTGRES_PASSWORD:-ticketing_secret}@postgres:5432/${POSTGRES_DB:-ticketing}
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ticketing}:${POSTGRES_PASSWORD:?impostare POSTGRES_PASSWORD nel file .env}@postgres:5432/${POSTGRES_DB:-ticketing}
+      JWT_SECRET: ${JWT_SECRET:?impostare JWT_SECRET nel file .env}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-2}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
@@ -38,7 +40,7 @@ services:
     volumes:
       - uploads:/app/uploads
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
 
   frontend:
     build: ./frontend
@@ -52,8 +54,8 @@ services:
     image: mailhog/mailhog:latest
     restart: unless-stopped
     ports:
-      - "1025:1025"   # SMTP (usato dal backend)
-      - "8025:8025"   # Web UI  →  http://localhost:8025
+      - "127.0.0.1:1025:1025"   # SMTP (usato dal backend)
+      - "127.0.0.1:8025:8025"   # Web UI  →  http://localhost:8025
 
 volumes:
   pgdata:

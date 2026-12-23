@@ -9,6 +9,8 @@ import { LanguageSelector } from '../components/LanguageSelector';
 const Login: React.FC = () => {
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
+  const [code, setCode] = useState<string>('');
+  const [needsCode, setNeedsCode] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
@@ -22,10 +24,14 @@ const Login: React.FC = () => {
     setError('');
     setIsLoading(true);
     try {
-      await login(email, password);
+      if (await login(email, password, needsCode ? code : undefined)) {
+        setNeedsCode(true);
+        return;
+      }
       navigate('/');
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Login fallito. Controlla le credenziali.');
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Login fallito. Controlla le credenziali.');
+      setCode('');
     } finally {
       setIsLoading(false);
     }
@@ -87,7 +93,7 @@ const Login: React.FC = () => {
               type="email"
               required
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => { setEmail(e.target.value); setNeedsCode(false); }}
               placeholder="nome@azienda.it"
               className="w-full rounded-xl px-4 py-2.5 text-sm outline-none transition-all"
               style={{
@@ -121,6 +127,31 @@ const Login: React.FC = () => {
               onBlur={e => (e.target.style.borderColor = 'var(--border)')}
             />
           </div>
+
+          {needsCode && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide mb-1.5"
+                style={{ color: 'var(--text-secondary)' }}>
+                {t('auth.twoFactorCode')}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                className="w-full rounded-xl px-4 py-2.5 text-sm outline-none transition-all"
+                style={{
+                  backgroundColor: 'var(--bg-base)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </div>
+          )}
 
           <button
             type="submit"

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
 import { logAudit } from './audit.routes';
+import { ensureProjectAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -30,6 +31,7 @@ router.get('/', authMiddleware, async (req, res) => {
 // Get single project
 router.get('/:id', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureProjectAccess(req, res, req.params.id))) return;
     const project = await prisma.project.findUnique({
       where: { id: req.params.id },
       include: {

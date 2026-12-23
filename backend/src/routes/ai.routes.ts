@@ -5,6 +5,7 @@ import { authMiddleware } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { aiAskSchema } from '../middleware/schemas';
 import { env } from '../config/env';
+import { ensureProjectAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -13,6 +14,10 @@ const prisma = new PrismaClient();
 router.post('/ask', authMiddleware, validate(aiAskSchema), async (req, res) => {
   try {
     const { projectId, question } = req.body;
+    if (!(await ensureProjectAccess(req, res, projectId))) return;
+
+    // L'AI non deve riferire ai clienti ticket di servizio e note interne
+    const isStaff = ['ADMIN', 'PROJECT_ADMIN'].includes(req.user!.role);
 
     if (!env.OPENAI_API_KEY) {
       return res.status(503).json({ error: 'AI non configurata. Impostare OPENAI_API_KEY.' });
@@ -23,8 +28,8 @@ router.post('/ask', authMiddleware, validate(aiAskSchema), async (req, res) => {
       prisma.projectFaq.findMany({ where: { projectId }, orderBy: { sortOrder: 'asc' } }),
       prisma.projectDocument.findMany({ where: { projectId } }),
       prisma.ticket.findMany({
-        where: { projectId, status: { in: ['RESOLVED', 'CLOSED'] } },
-        include: { comments: { orderBy: { createdAt: 'asc' }, take: 3 } },
+        where: { projectId, status: { in: ['RESOLVED', 'CLOSED'] }, ...(isStaff ? {} : { type: 'STANDARD' as const }) },
+        include: { comments: { where: isStaff ? {} : { isInternal: false }, orderBy: { createdAt: 'asc' }, take: 3 } },
         orderBy: { updatedAt: 'desc' },
         take: 20,
       }),

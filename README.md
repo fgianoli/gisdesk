@@ -129,7 +129,7 @@ docker-compose up -d
 ### 4. Accedi
 | Servizio | URL | Credenziali |
 |---|---|---|
-| **GISdesk** | http://localhost:3000 | `admin@ticketing.local` / `admin123` |
+| **GISdesk** | http://localhost:3000 | `admin@ticketing.local`, password nei log del primo avvio (`docker compose logs backend`) |
 | **Mailhog** (email) | http://localhost:8025 | — |
 
 > ⚠️ Cambia la password dell'admin subito dopo il primo accesso.

@@ -6,7 +6,8 @@ import { setLanguage, type SupportedLanguage } from '../i18n';
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /** Restituisce true se serve ancora il codice 2FA */
+  login: (email: string, password: string, code?: string) => Promise<boolean>;
   logout: () => void;
   isAdmin: boolean;
   isProjectAdmin: boolean;
@@ -36,13 +37,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const login = async (email: string, password: string) => {
-    const res = await api.post('/auth/login', { email, password });
+  const login = async (email: string, password: string, code?: string) => {
+    const res = await api.post('/auth/login', { email, password, code });
+    if (res.data.twoFactorRequired) return true;
     localStorage.setItem('token', res.data.token);
     setUser(res.data.user);
     if (res.data.user?.language) {
       setLanguage(res.data.user.language as SupportedLanguage);
     }
+    return false;
   };
 
   const logout = () => {

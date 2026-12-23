@@ -8,6 +8,8 @@ import { createTicketSchema, createCommentSchema } from '../middleware/schemas';
 import { createNotification } from './notifications.routes';
 import { logAudit } from './audit.routes';
 import { pushEvent } from './sse.routes';
+import { ensureProjectAccess, ensureTicketAccess } from '../services/access.service';
+import { sanitizeRichText } from '../services/sanitize.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -174,6 +176,7 @@ router.get('/', authMiddleware, async (req, res) => {
 // Get single ticket
 router.get('/:id', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureTicketAccess(req, res, req.params.id))) return;
     const isAdmin = ['ADMIN', 'PROJECT_ADMIN'].includes(req.user!.role);
     const ticket = await prisma.ticket.findUnique({
       where: { id: req.params.id },
@@ -236,6 +239,7 @@ router.post('/', authMiddleware, validate(createTicketSchema), async (req, res) 
 
     const project = await prisma.project.findUnique({ where: { id: projectId } });
     if (!project) return res.status(404).json({ error: 'Progetto non trovato' });
+    if (!(await ensureProjectAccess(req, res, projectId))) return;
 
     // Calculate both SLA deadlines from creation time
     const ticketPriority = (priority || 'MEDIUM') as string;
@@ -254,7 +258,7 @@ router.post('/', authMiddleware, validate(createTicketSchema), async (req, res) 
         creatorId: req.user!.userId,
         assigneeId: assigneeId || null,
         title,
-        description,
+        description: sanitizeRichText(description),
         priority: ticketPriority as any,
         type: ticketType as any,
         slaDeadline,
@@ -340,6 +344,7 @@ router.post('/', authMiddleware, validate(createTicketSchema), async (req, res) 
 // Update ticket
 router.put('/:id', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureTicketAccess(req, res, req.params.id))) return;
     const ticket = await prisma.ticket.findUnique({
       where: { id: req.params.id },
       include: { project: { select: { id: true, name: true, slaHours: true, slaCriticalHours: true, slaHighHours: true, slaMediumHours: true, slaLowHours: true } } },
@@ -347,7 +352,8 @@ router.put('/:id', authMiddleware, async (req, res) => {
     if (!ticket) return res.status(404).json({ error: 'Ticket non trovato' });
 
     // Only admins/project_admins can update priority
-    const { title, description, status, priority, assigneeId } = req.body;
+    const { title, status, priority, assigneeId } = req.body;
+    const description = req.body.description === undefined ? undefined : sanitizeRichText(String(req.body.description));
     const data: any = {};
     const historyEntries: { field: string; oldValue: string; newValue: string }[] = [];
 
@@ -465,7 +471,9 @@ router.put('/:id', authMiddleware, async (req, res) => {
 // Add comment
 router.post('/:id/comments', authMiddleware, validate(createCommentSchema), async (req, res) => {
   try {
-    const { content, isInternal } = req.body;
+    const { isInternal } = req.body;
+    const content = sanitizeRichText(req.body.content);
+    if (!(await ensureTicketAccess(req, res, req.params.id))) return;
     const ticket = await prisma.ticket.findUnique({
       where: { id: req.params.id },
       include: { project: { select: { name: true } } },
@@ -586,7 +594,7 @@ router.post('/:id/merge', authMiddleware, adminOnly, async (req, res) => {
       data: {
         ticketId: targetId,
         userId: req.user!.userId,
-        content: `<p>Il ticket <strong>#${source.id}</strong> ("${source.title}") è stato unito in questo ticket.</p>`,
+        content: sanitizeRichText(`<p>Il ticket <strong>#${source.id}</strong> ("${source.title}") è stato unito in questo ticket.</p>`),
         isInternal: true,
       },
     });
@@ -627,6 +635,7 @@ router.post('/:id/merge', authMiddleware, adminOnly, async (req, res) => {
 // Mark ticket as unread globally (delete all TicketRead rows for this ticket)
 router.delete('/:id/read', authMiddleware, adminOrProjectAdmin, async (req, res) => {
   try {
+    if (!(await ensureTicketAccess(req, res, req.params.id))) return;
     await prisma.ticketRead.deleteMany({ where: { ticketId: req.params.id } });
     res.json({ ok: true });
   } catch {
@@ -637,6 +646,7 @@ router.delete('/:id/read', authMiddleware, adminOrProjectAdmin, async (req, res)
 // Delete ticket (admin or ticket creator)
 router.delete('/:id', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureTicketAccess(req, res, req.params.id))) return;
     const ticket = await prisma.ticket.findUnique({ where: { id: req.params.id } });
     if (!ticket) return res.status(404).json({ error: 'Ticket non trovato' });
 
@@ -659,6 +669,7 @@ router.post('/:id/satisfaction', authMiddleware, async (req, res) => {
     if (!rating || rating < 1 || rating > 5) {
       return res.status(400).json({ error: 'Valutazione non valida (1-5)' });
     }
+    if (!(await ensureTicketAccess(req, res, req.params.id))) return;
 
     const ticket = await prisma.ticket.findUnique({ where: { id: req.params.id } });
     if (!ticket) return res.status(404).json({ error: 'Ticket non trovato' });

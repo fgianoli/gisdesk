@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { authMiddleware, adminOnly } from '../middleware/auth';
 import { UPLOADS_DIR, uploadFile, sendStoredFile } from '../middleware/upload';
-import { canAccessProject } from '../services/access.service';
+import { canAccessProject, ensureProjectAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -12,6 +12,7 @@ const prisma = new PrismaClient();
 // Get FAQs for a project
 router.get('/project/:projectId', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureProjectAccess(req, res, req.params.projectId))) return;
     const faqs = await prisma.projectFaq.findMany({
       where: { projectId: req.params.projectId },
       orderBy: { sortOrder: 'asc' },
@@ -64,6 +65,7 @@ router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
 // Get documents for a project
 router.get('/documents/project/:projectId', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureProjectAccess(req, res, req.params.projectId))) return;
     const docs = await prisma.projectDocument.findMany({
       where: { projectId: req.params.projectId },
       orderBy: { createdAt: 'desc' },

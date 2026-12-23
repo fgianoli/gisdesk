@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { ensureProjectAccess } from '../services/access.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -39,6 +40,7 @@ async function recalcParentProgress(parentId: string) {
 // GET /api/timeline/project/:projectId — solo root items con subtasks inclusi
 router.get('/project/:projectId', authMiddleware, async (req, res) => {
   try {
+    if (!(await ensureProjectAccess(req, res, req.params.projectId))) return;
     const items = await prisma.timelineItem.findMany({
       where: { projectId: req.params.projectId, parentId: null },
       orderBy: [{ sortOrder: 'asc' }, { startDate: 'asc' }],
@@ -83,6 +85,11 @@ router.put('/:id', authMiddleware, async (req, res) => {
   try {
     const { title, description, startDate, endDate, status, sortOrder, progress, color, todoId, parentId } = req.body;
     const user = (req as any).user;
+
+    const existing = await prisma.timelineItem.findUnique({ where: { id: req.params.id }, select: { projectId: true } });
+    if (!existing) return res.status(404).json({ error: 'Attività non trovata' });
+    if (!(await ensureProjectAccess(req, res, existing.projectId))) return;
+
     const data: any = {};
 
     if (user.role === 'ADMIN') {

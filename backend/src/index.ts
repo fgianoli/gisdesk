@@ -45,8 +45,8 @@ if (!fs.existsSync(AVATARS_DIR)) fs.mkdirSync(AVATARS_DIR, { recursive: true });
 
 const app = express();
 
-// Trust nginx reverse proxy (needed for express-rate-limit with X-Forwarded-For)
-app.set('trust proxy', 1);
+// Senza il numero giusto di proxy tutti gli utenti hanno lo stesso IP e condividono i limiti di richieste
+app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
 // Security headers
 app.use(helmet());
@@ -85,27 +85,6 @@ app.use('/api/auth/login', authLimiter);
 app.use('/api/ai', aiLimiter);
 
 app.use(express.json({ limit: '1mb' }));
-
-// Sanitize request body strings to prevent XSS
-app.use((req, _res, next) => {
-  if (req.body && typeof req.body === 'object') {
-    const sanitizeValue = (val: any): any => {
-      if (typeof val === 'string') {
-        return val.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-                  .replace(/on\w+\s*=\s*["'][^"']*["']/gi, '');
-      }
-      if (Array.isArray(val)) return val.map(sanitizeValue);
-      if (val && typeof val === 'object') {
-        const sanitized: any = {};
-        for (const [k, v] of Object.entries(val)) sanitized[k] = sanitizeValue(v);
-        return sanitized;
-      }
-      return val;
-    };
-    req.body = sanitizeValue(req.body);
-  }
-  next();
-});
 
 // Routes
 app.use('/api/auth', authRoutes);

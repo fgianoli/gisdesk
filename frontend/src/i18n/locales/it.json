@@ -66,6 +66,7 @@
     "loginSubtitle": "Helpdesk & Project Management",
     "loginButton": "Accedi",
     "loggingIn": "Accesso in corso...",
+    "twoFactorCode": "Codice di verifica (2FA)",
     "invalidCredentials": "Credenziali non valide",
     "welcomeBack": "Bentornato, {{name}}"
   },

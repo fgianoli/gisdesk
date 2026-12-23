@@ -1,6 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { PrismaClient } from '@prisma/client';
 import { env } from '../config/env';
+
+const prisma = new PrismaClient();
 
 export interface AuthPayload {
   userId: string;
@@ -15,20 +18,35 @@ declare global {
   }
 }
 
-export function authMiddleware(req: Request, res: Response, next: NextFunction) {
+/**
+ * Verifica il token e rilegge l'utente dal database, così disattivazioni e cambi di ruolo
+ * valgono subito e non alla scadenza del token. Restituisce null se la sessione non è valida.
+ */
+export async function verifySession(token: string): Promise<AuthPayload | null> {
+  let userId: string;
+  try {
+    userId = (jwt.verify(token, env.JWT_SECRET) as AuthPayload).userId;
+  } catch {
+    return null;
+  }
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, active: true } });
+  return user?.active ? { userId, role: user.role } : null;
+}
+
+export async function authMiddleware(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Token mancante' });
   }
 
   try {
-    const token = header.slice(7);
-    const payload = jwt.verify(token, env.JWT_SECRET) as AuthPayload;
-    req.user = payload;
-    next();
+    const user = await verifySession(header.slice(7));
+    if (!user) return res.status(401).json({ error: 'Token non valido' });
+    req.user = user;
   } catch {
-    return res.status(401).json({ error: 'Token non valido' });
+    return res.status(500).json({ error: 'Errore server' });
   }
+  next();
 }
 
 export function adminOnly(req: Request, res: Response, next: NextFunction) {
